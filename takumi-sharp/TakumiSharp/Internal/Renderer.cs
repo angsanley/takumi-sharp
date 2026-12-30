@@ -21,44 +21,30 @@ internal static class Renderer
     }
   };
 
-  /// <summary>
-  /// Loads a font from a file path.
-  /// </summary>
-  /// <param name="fontPath">Path to the font file</param>
-  /// <exception cref="FileNotFoundException">Thrown when the font file is not found</exception>
   /// <exception cref="InvalidOperationException">Thrown when the font fails to load</exception>
-  public static void LoadFont(string fontPath)
+  public static unsafe IReadOnlyList<RegisteredFamily> LoadFont(ReadOnlySpan<byte> fontData, FontOptions? options)
   {
-    if (!File.Exists(fontPath))
-    {
-      throw new FileNotFoundException("Font file not found", fontPath);
-    }
-
-    byte[] fontData = File.ReadAllBytes(fontPath);
-    LoadFont(fontData);
-  }
-
-  /// <summary>
-  /// Loads a font from byte data.
-  /// </summary>
-  /// <param name="fontData">The font file bytes</param>
-  /// <exception cref="InvalidOperationException">Thrown when the font fails to load</exception>
-  public static unsafe void LoadFont(ReadOnlySpan<byte> fontData)
-  {
-    bool success;
+    byte* result;
+    nuint length;
     fixed (byte* dataPtr = fontData)
+    fixed (byte* optionsPtr = ToJson(options ?? new FontOptions()))
     {
-      success = NativeBindings.global_font_context_load_and_store(dataPtr, (nuint)fontData.Length);
+      result = NativeBindings.load_font(dataPtr, (nuint)fontData.Length, optionsPtr, &length);
     }
 
-    if (!success)
+    return JsonSerializer.Deserialize<List<RegisteredFamily>>(TakeBuffer(result, length, "Failed to load font data"), Json)!;
+  }
+
+  public static unsafe bool UnregisterFont(string family)
+  {
+    fixed (byte* familyPtr = System.Text.Encoding.UTF8.GetBytes(family + '\0'))
     {
-      throw new InvalidOperationException($"Failed to load font data: {LastError()}");
+      return NativeBindings.unregister_font(familyPtr);
     }
   }
 
-  public static MeasuredNode Measure(NodeKind node, RenderOptions options)
-    => JsonSerializer.Deserialize<MeasuredNode>(Render("layout", [new AnimationScene(node, 0)], options), Json)!;
+  public static T RenderJson<T>(string output, NodeKind node, RenderOptions? options)
+    => JsonSerializer.Deserialize<T>(Render(output, [new AnimationScene(node, 0)], options ?? new RenderOptions()), Json)!;
 
   /// <param name="output">A variant of <c>Output</c> in takumi-native, in camel case</param>
   /// <exception cref="InvalidOperationException">Thrown when rendering fails</exception>
@@ -70,7 +56,7 @@ internal static class Renderer
       throw new ArgumentOutOfRangeException("quality", options.Quality, "Quality must be between 0 and 100");
     }
 
-    byte[] request = [.. JsonSerializer.SerializeToUtf8Bytes(new { output, scenes, options }, Json), 0];
+    byte[] request = ToJson(new { output, scenes, options });
 
     byte* result;
     nuint length;
@@ -99,20 +85,26 @@ internal static class Renderer
       pins.ForEach(pin => pin.Dispose());
     }
 
-    if (result == null)
+    return TakeBuffer(result, length, "Failed to render node");
+  }
+
+  /// <summary>Null-terminated, for the native side.</summary>
+  static byte[] ToJson<T>(T value) => [.. JsonSerializer.SerializeToUtf8Bytes(value, Json), 0];
+
+  static unsafe byte[] TakeBuffer(byte* data, nuint length, string failure)
+  {
+    if (data == null)
     {
-      throw new InvalidOperationException($"Failed to render node: {LastError()}");
+      throw new InvalidOperationException($"{failure}: {Marshal.PtrToStringUTF8((nint)NativeBindings.get_last_error()) ?? "Unknown error"}");
     }
 
     try
     {
-      return new ReadOnlySpan<byte>(result, checked((int)length)).ToArray();
+      return new ReadOnlySpan<byte>(data, checked((int)length)).ToArray();
     }
     finally
     {
-      NativeBindings.free_buffer(result, length);
+      NativeBindings.free_buffer(data, length);
     }
   }
-
-  static unsafe string LastError() => Marshal.PtrToStringUTF8((nint)NativeBindings.get_last_error()) ?? "Unknown error";
 }

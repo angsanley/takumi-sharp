@@ -44,7 +44,10 @@ Latin text works without a font file, because Geist is built in. Load your own f
 
 ```csharp
 Takumi.LoadFont("./font.ttf");
+Takumi.LoadFont("./brand.ttf", new FontOptions { Name = "Brand", Weight = 700 });
 ```
+
+`LoadFont` returns the font families it loaded. `UnregisterFont` removes one, and `ClearFonts` removes all but Geist.
 
 ## Available Nodes
 
@@ -107,6 +110,19 @@ byte[] gif = Takumi.RenderAnimation(
 );
 ```
 
+## Finding problems
+
+Takumi ignores invalid CSS and draws a box for a character that no font has. `Render` does not warn about these, so ask `Needs`:
+
+```csharp
+RenderNeeds needs = Takumi.Needs(node, options);
+
+foreach (var css in needs.IgnoredDeclarations)
+    Console.WriteLine($"{css.Property}: {css.Value} ({css.Reason})");
+```
+
+It also lists the `Images` to fetch, the `MissingCharacters` and the `UnresolvedFamilies`.
+
 ## Upgrading to 0.1.0
 
 0.1.0 moves from Takumi 0.66 to 2.24, which follows CSS defaults more closely. Update `TakumiSharp` and `TakumiSharp.Native` together, and check your layouts for these:
@@ -116,7 +132,7 @@ byte[] gif = Takumi.RenderAnimation(
 - `transform-origin` and `object-position` default to the center, not the top left
 - A negative `scale` mirrors the node instead of hiding it
 - `position` defaults to `static`, so the parent of an absolutely positioned node needs `relative`
-- Invalid or unsupported CSS values are ignored instead of throwing
+- Invalid or unsupported CSS values are ignored instead of throwing. `Takumi.Needs` lists them
 - An output image can't be larger than 64 megapixels. With an auto `width` or `height`, `devicePixelRatio` counts toward that
 - `ScaleX`, `ScaleY`, `TranslateX` and `TranslateY` are gone from `Style`, use `Scale` and `Translate`
 - `ImageFormat` only has `Png`, `Jpeg`, `WebP` and `Ico`, the other formats never worked

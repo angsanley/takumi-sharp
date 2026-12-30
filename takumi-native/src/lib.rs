@@ -9,20 +9,22 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use takumi::prelude::{
     AnimatedGifOptions, AnimatedPngOptions, AnimatedWebpOptions, AnimationFormat, Cache, ColorScheme,
-    DitheringAlgorithm, FontFamily, FontOverride, FontResource, FontSource, Fonts, GraphemeImages,
-    ImageCacheMode, ImageSource, Lang, Node, OutputFormat, Quality, RenderOptions, SequentialScene,
+    DitheringAlgorithm, FontFamily, FontOverride, FontResource, FontSource, FontStyle, Fonts,
+    FromCssStr, GraphemeImages, ImageCacheMode, ImageSource, Lang, Node, OutputFormat, Quality, RenderOptions, SequentialScene,
     SvgOptions, Viewport,
 };
 
-/// Starts with the font upstream's bindings embed, which draws text no loaded font covers.
-static GLOBAL_FONTS: LazyLock<RwLock<Fonts>> = LazyLock::new(|| {
+static GLOBAL_FONTS: LazyLock<RwLock<Fonts>> = LazyLock::new(|| RwLock::new(embedded_fonts()));
+
+/// The font upstream's bindings embed, which draws text no loaded font covers.
+fn embedded_fonts() -> Fonts {
     let geist = FontSource::from_static(include_bytes!("../assets/geist-latin-wght-300-800.ttf"));
     let geist = FontResource::new(geist).override_info(FontOverride {
         family_name: Some("Geist".into()),
         ..Default::default()
     });
-    RwLock::new(Fonts::with_system_fonts([geist]).expect("the embedded font is valid"))
-});
+    Fonts::with_system_fonts([geist]).expect("the embedded font is valid")
+}
 
 thread_local! {
     // Per thread, so concurrent failures cannot free or replace each other's message.
@@ -34,7 +36,7 @@ fn set_last_error(err: impl std::fmt::Display) {
     LAST_ERROR.set(Some(message));
 }
 
-/// What `render` returns: an encoded image or animation, an SVG document, or the layout as JSON.
+/// What `render` returns: an encoded image or animation, an SVG document, or the layout or needs as JSON.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Output {
@@ -44,6 +46,7 @@ enum Output {
     Ico,
     Svg,
     Layout,
+    Needs,
     AnimatedWebp,
     Apng,
     Gif,
@@ -231,6 +234,15 @@ fn render_request(request: &str, images: Images) -> Result<Vec<u8>, Error> {
         Output::Ico => image(OutputFormat::Ico),
         Output::Svg => Ok(takumi::render_svg(options.svg(first()?, images.clone(), &fonts)?)?.into_bytes()),
         Output::Layout => Ok(serde_json::to_vec(&takumi::measure(options.raster(first()?, images.clone(), &fonts)?)?)?),
+        Output::Needs => {
+            let needs = takumi::needs(options.raster(first()?, images.clone(), &fonts)?);
+            Ok(serde_json::to_vec(&serde_json::json!({
+                "images": needs.images,
+                "missingCharacters": needs.fallbacks,
+                "unresolvedFamilies": needs.unresolved_families,
+                "ignoredDeclarations": needs.ignored_declarations,
+            }))?)
+        }
         Output::AnimatedWebp => animation(AnimationFormat::WebP(
             AnimatedWebpOptions::builder()
                 .lossless(options.webp_lossless())
@@ -242,22 +254,88 @@ fn render_request(request: &str, images: Images) -> Result<Vec<u8>, Error> {
     }
 }
 
-/// Loads and stores font data into the global font context.
+/// What a font registers as, in place of what its file says.
+#[derive(Deserialize)]
+struct FontOptions {
+    name: Option<String>,
+    weight: Option<f32>,
+    style: Option<String>,
+}
+
+fn register_font(data: &[u8], options: &str) -> Result<Vec<u8>, Error> {
+    let FontOptions { name, weight, style } = serde_json::from_str(options)?;
+    let style = style
+        .map(|style| FontStyle::from_css_str(&style).map_err(|e| format!("Invalid font style '{style}': {e}")))
+        .transpose()?;
+    let font = FontResource::new(data).override_info(FontOverride {
+        family_name: name.map(Into::into),
+        weight,
+        style,
+        ..Default::default()
+    });
+
+    let families = GLOBAL_FONTS.write().unwrap().register(font)?;
+    // takumi accepts a truncated font but finds no faces in it.
+    if families.is_empty() {
+        return Err("The font has no usable faces".into());
+    }
+    Ok(serde_json::to_vec(&families)?)
+}
+
+/// Hands a result to the caller, who releases it with `free_buffer`. Null on failure, see `get_last_error`.
 ///
 /// # Safety
 ///
-/// - `data` must be a valid pointer to a byte array of at least `len` bytes.
-/// - The data must remain valid for the duration of this call.
-#[no_mangle]
-pub unsafe extern "C" fn global_font_context_load_and_store(data: *const u8, len: usize) -> bool {
-    let data_arr = unsafe { std::slice::from_raw_parts(data, len) };
-    match GLOBAL_FONTS.write().unwrap().register(FontResource::new(data_arr)) {
-        // takumi accepts a truncated font but finds no faces in it.
-        Ok(families) if families.is_empty() => set_last_error("The font has no usable faces"),
-        Ok(_) => return true,
-        Err(e) => set_last_error(e),
+/// - `out_len` must be a valid pointer.
+unsafe fn into_buffer(result: Result<Vec<u8>, Error>, out_len: *mut usize) -> *mut u8 {
+    match result {
+        Ok(bytes) => {
+            let bytes = bytes.into_boxed_slice();
+            unsafe { *out_len = bytes.len() };
+            Box::into_raw(bytes).cast()
+        }
+        Err(e) => {
+            set_last_error(e);
+            std::ptr::null_mut()
+        }
     }
-    false
+}
+
+/// Registers a font for every later render. Returns its families as JSON, or null on failure, see `get_last_error`.
+///
+/// # Safety
+///
+/// - `data` must point to `len` bytes, it may be null when `len` is 0.
+/// - `options` must be a valid null-terminated C string pointer.
+/// - `out_len` must be a valid pointer, it receives the length of the returned buffer.
+/// - The returned buffer must be released with `free_buffer`.
+#[no_mangle]
+pub unsafe extern "C" fn load_font(
+    data: *const u8,
+    len: usize,
+    options: *const std::ffi::c_char,
+    out_len: *mut usize,
+) -> *mut u8 {
+    let data = if len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(data, len) } };
+    let result = || register_font(data, unsafe { CStr::from_ptr(options) }.to_str()?);
+    unsafe { into_buffer(result(), out_len) }
+}
+
+/// Removes every face of a font family. Returns whether it had any.
+///
+/// # Safety
+///
+/// - `family` must be a valid null-terminated C string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn unregister_font(family: *const std::ffi::c_char) -> bool {
+    let family = unsafe { CStr::from_ptr(family) }.to_string_lossy();
+    GLOBAL_FONTS.write().unwrap().unregister_family(&family)
+}
+
+/// Removes every loaded font, which leaves the embedded one.
+#[no_mangle]
+pub extern "C" fn clear_fonts() {
+    *GLOBAL_FONTS.write().unwrap() = embedded_fonts();
 }
 
 /// Returns the last error that occurred on the calling thread, or null.
@@ -291,25 +369,14 @@ pub unsafe extern "C" fn render(
         unsafe { std::slice::from_raw_parts(images, images_len) }
     };
     let result = || render_request(unsafe { CStr::from_ptr(request) }.to_str()?, unsafe { decode_images(images) }?);
-
-    match result() {
-        Ok(bytes) => {
-            let bytes = bytes.into_boxed_slice();
-            unsafe { *out_len = bytes.len() };
-            Box::into_raw(bytes).cast()
-        }
-        Err(e) => {
-            set_last_error(e);
-            std::ptr::null_mut()
-        }
-    }
+    unsafe { into_buffer(result(), out_len) }
 }
 
-/// Releases a buffer returned by `render`.
+/// Releases a buffer returned by `render` or `load_font`.
 ///
 /// # Safety
 ///
-/// - `data` and `len` must come from a single `render` call, and be freed only once.
+/// - `data` and `len` must come from a single call, and be freed only once.
 #[no_mangle]
 pub unsafe extern "C" fn free_buffer(data: *mut u8, len: usize) {
     drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(data, len)) });

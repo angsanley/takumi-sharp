@@ -19,16 +19,34 @@ namespace TakumiSharp.Bindings
 
 
         /// <summary>
-        ///  Loads and stores font data into the global font context.
+        ///  Registers a font for every later render. Returns its families as JSON, or null on failure, see `get_last_error`.
         ///
         ///  # Safety
         ///
-        ///  - `data` must be a valid pointer to a byte array of at least `len` bytes.
-        ///  - The data must remain valid for the duration of this call.
+        ///  - `data` must point to `len` bytes, it may be null when `len` is 0.
+        ///  - `options` must be a valid null-terminated C string pointer.
+        ///  - `out_len` must be a valid pointer, it receives the length of the returned buffer.
+        ///  - The returned buffer must be released with `free_buffer`.
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "global_font_context_load_and_store", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [DllImport(__DllName, EntryPoint = "load_font", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern byte* load_font(byte* data, nuint len, byte* options, nuint* out_len);
+
+        /// <summary>
+        ///  Removes every face of a font family. Returns whether it had any.
+        ///
+        ///  # Safety
+        ///
+        ///  - `family` must be a valid null-terminated C string pointer.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unregister_font", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         [return: MarshalAs(UnmanagedType.U1)]
-        internal static extern bool global_font_context_load_and_store(byte* data, nuint len);
+        internal static extern bool unregister_font(byte* family);
+
+        /// <summary>
+        ///  Removes every loaded font, which leaves the embedded one.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "clear_fonts", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void clear_fonts();
 
         /// <summary>
         ///  Returns the last error that occurred on the calling thread, or null.
@@ -54,11 +72,11 @@ namespace TakumiSharp.Bindings
         internal static extern byte* render(byte* request, ImageResource* images, nuint images_len, nuint* out_len);
 
         /// <summary>
-        ///  Releases a buffer returned by `render`.
+        ///  Releases a buffer returned by `render` or `load_font`.
         ///
         ///  # Safety
         ///
-        ///  - `data` and `len` must come from a single `render` call, and be freed only once.
+        ///  - `data` and `len` must come from a single call, and be freed only once.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "free_buffer", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern void free_buffer(byte* data, nuint len);

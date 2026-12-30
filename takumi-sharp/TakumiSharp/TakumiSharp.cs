@@ -5,8 +5,29 @@ namespace TakumiSharp;
 
 public static class Takumi
 {
-  public static void LoadFont(string fontPath) => Renderer.LoadFont(fontPath);
-  public static void LoadFont(ReadOnlySpan<byte> fontData) => Renderer.LoadFont(fontData);
+  /// <summary>
+  /// Loads a font file for every later render.
+  /// </summary>
+  /// <returns>The families in the file, whose names <c>FontFamily</c> and <see cref="UnregisterFont"/> take.</returns>
+  public static IReadOnlyList<RegisteredFamily> LoadFont(string fontPath, FontOptions? options = null)
+    => File.Exists(fontPath)
+      ? Renderer.LoadFont(File.ReadAllBytes(fontPath), options)
+      : throw new FileNotFoundException("Font file not found", fontPath);
+
+  /// <inheritdoc cref="LoadFont(string, FontOptions?)"/>
+  public static IReadOnlyList<RegisteredFamily> LoadFont(ReadOnlySpan<byte> fontData, FontOptions? options = null)
+    => Renderer.LoadFont(fontData, options);
+
+  /// <summary>
+  /// Removes a loaded font family.
+  /// </summary>
+  /// <returns>Whether the family was loaded.</returns>
+  public static bool UnregisterFont(string family) => Renderer.UnregisterFont(family);
+
+  /// <summary>
+  /// Removes every loaded font, which leaves the built-in Geist.
+  /// </summary>
+  public static void ClearFonts() => Bindings.NativeBindings.clear_fonts();
 
   /// <summary>
   /// Renders a node tree to an encoded image.
@@ -50,7 +71,14 @@ public static class Takumi
   /// Lays out a node tree without drawing it.
   /// </summary>
   public static MeasuredNode Measure(NodeKind node, RenderOptions? options = null)
-    => Renderer.Measure(node, options ?? new RenderOptions());
+    => Renderer.RenderJson<MeasuredNode>("layout", node, options);
+
+  /// <summary>
+  /// Reports what a render would leave out: missing images, characters and fonts, and ignored CSS.
+  /// <see cref="Render(NodeKind, RenderOptions)"/> itself does not warn about these.
+  /// </summary>
+  public static RenderNeeds Needs(NodeKind node, RenderOptions? options = null)
+    => Renderer.RenderJson<RenderNeeds>("needs", node, options);
 
   /// <summary>
   /// Renders scenes one after the other to an animated image.

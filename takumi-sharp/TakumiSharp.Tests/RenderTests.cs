@@ -11,7 +11,9 @@ public class RenderTests
     static readonly byte[] Svg = Encoding.UTF8.GetBytes(
         "<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64'><circle cx='32' cy='32' r='30' fill='red'/></svg>");
 
-    static RenderTests() => Takumi.LoadFont(Path.Combine(AppContext.BaseDirectory, "font.ttf"));
+    static readonly string FontPath = Path.Combine(AppContext.BaseDirectory, "font.ttf");
+
+    static RenderTests() => Takumi.LoadFont(FontPath);
 
     static byte[] Png(NodeKind node, int? width = 64, int? height = 64, float dpr = 1, Dictionary<string, byte[]>? images = null)
         => Takumi.Render(node, width, height, devicePixelRatio: dpr, format: ImageFormat.Png, images: images);
@@ -141,7 +143,7 @@ public class RenderTests
     [Fact]
     public void A_font_can_load_again_but_not_truncated()
     {
-        var font = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "font.ttf"));
+        var font = File.ReadAllBytes(FontPath);
         Takumi.LoadFont(font);
         Assert.Throws<InvalidOperationException>(() => Takumi.LoadFont(font.AsSpan(0, 100)));
     }
@@ -172,7 +174,7 @@ public class RenderTests
     [Fact]
     public void Fonts_can_load_during_renders()
     {
-        var font = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "font.ttf"));
+        var font = File.ReadAllBytes(FontPath);
         Parallel.For(0, 400, i =>
         {
             if (i % 4 == 0) Takumi.LoadFont(font);
@@ -313,5 +315,68 @@ public class RenderTests
         Assert.NotEqual(Png(new ContainerNode()), Png(Nest(64)));
         Assert.Equal(64, Size(Takumi.RenderAnimation([new(Nest(64), 100)], new AnimationOptions { Width = 64, Height = 64, Fps = 10, Format = AnimationFormat.Apng })).Width);
         Assert.Contains("recursion limit", Assert.Throws<InvalidOperationException>(() => Png(Nest(65))).Message);
+    }
+
+    static byte[] InFamily(string family)
+        => Png(new TextNode { Text = "mono 0O1lI", Style = new Style { FontFamily = family, FontSize = 32 } }, 256);
+
+    [Fact]
+    public void A_font_can_load_under_another_name_and_unregister()
+    {
+        var unknown = InFamily("Unknown");
+        try
+        {
+            Takumi.ClearFonts();
+            var builtIn = InFamily("Custom");
+            var family = Assert.Single(Takumi.LoadFont(FontPath, new FontOptions { Name = "Custom", Weight = 700, Style = "italic" }));
+            Assert.Equal("custom", family.Name, ignoreCase: true);
+            Assert.All(family.Faces, face => Assert.Equal((700f, "italic"), (face.Weight, face.Style)));
+            Assert.NotEqual(builtIn, InFamily("Custom"));
+
+            Assert.True(Takumi.UnregisterFont(family.Name));
+            Assert.False(Takumi.UnregisterFont(family.Name));
+            Assert.Equal(builtIn, InFamily("Custom"));
+        }
+        finally
+        {
+            Takumi.ClearFonts();
+            Takumi.LoadFont(FontPath);
+        }
+        Assert.Equal(unknown, InFamily("Unknown"));
+    }
+
+    [Fact]
+    public void A_font_that_cannot_load_throws()
+    {
+        Assert.Throws<FileNotFoundException>(() => Takumi.LoadFont("missing/font.ttf"));
+        Assert.Throws<InvalidOperationException>(() => Takumi.LoadFont(default(ReadOnlySpan<byte>)));
+        Assert.Contains("'sideways'", Assert.Throws<InvalidOperationException>(() => Takumi.LoadFont(FontPath, new FontOptions { Style = "sideways" })).Message);
+    }
+
+    [Fact]
+    public void Needs_reports_what_a_render_leaves_out()
+    {
+        var needs = Takumi.Needs(new ContainerNode
+        {
+            Style = new Style { Color = "notacolor", FontFamily = "Missing, sans-serif" },
+            Children = [new TextNode { Text = "a𒀀 𒀀😀" }, Image("logo.png"), Image("data:image/svg+xml;base64," + Convert.ToBase64String(Svg))]
+        }, Options(".a { colr: red } .b { width: wide } @unknown x { }"));
+
+        Assert.Equal(["logo.png"], needs.Images);
+        Assert.Equal([new MissingCharacter("text", "𒀀"), new MissingCharacter("emoji", "😀")], needs.MissingCharacters);
+        Assert.Equal(["Missing"], needs.UnresolvedFamilies);
+        Assert.Equal(
+            [("colr", "unknown-property", "style-sheet"), ("width", "invalid-value", "style-sheet"), ("@unknown", "unknown-at-rule", "style-sheet"), ("color", "invalid-value", "style-object")],
+            needs.IgnoredDeclarations.Select(d => (d.Property, d.Reason, d.Origin)));
+    }
+
+    [Fact]
+    public void Needs_is_empty_when_nothing_is_missing()
+    {
+        var needs = Takumi.Needs(new TextNode { Text = "Hello", Tw = "text-xl" }, Options(".a { color: red }"));
+        Assert.Empty(needs.Images);
+        Assert.Empty(needs.MissingCharacters);
+        Assert.Empty(needs.UnresolvedFamilies);
+        Assert.Empty(needs.IgnoredDeclarations);
     }
 }
