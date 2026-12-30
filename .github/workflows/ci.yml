@@ -80,8 +80,10 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.rust-target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.ref_type != 'tag'
         with:
           key: ${{ matrix.rid }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo build --locked --release --target ${{ matrix.rust-target }}
       - name: Stage library
         shell: bash
@@ -99,6 +101,8 @@ jobs:
     name: Pack NuGet packages
     needs: [test, natives]
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,11 +116,14 @@ jobs:
           pattern: native-*
           merge-multiple: true
       - name: Pack
+        id: pack
         working-directory: takumi-sharp
-        # A v1.2.3 tag sets the version of both packages, other builds use the .csproj version.
+        # A v1.2.3 tag sets the version. Other builds need one that is not on nuget.org, or the package test could restore that.
         run: |
+          version="0.0.0-ci.$GITHUB_RUN_ID"
           if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; fi
-          dotnet pack -c Release -o ../nupkg ${version:+"-p:Version=$version"}
+          dotnet pack -c Release -o ../nupkg "-p:Version=$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nupkg
@@ -124,10 +131,32 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # Uses NuGet trusted publishing, so nuget.org needs a policy for this repository and ci.yml.
-  publish:
-    name: Publish to NuGet
+  test-package:
+    name: Test package on ${{ matrix.os }}
     needs: pack
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm, ubuntu-latest, ubuntu-24.04-arm, macos-15-intel, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nupkg
+          path: nupkg
+      - run: dotnet run --project takumi-sharp/TakumiSharp.Tests -p:TakumiSharpVersion=${{ needs.pack.outputs.version }} -p:RestoreAdditionalProjectSources=${{ github.workspace }}/nupkg
+
+  # Uses NuGet trusted publishing, so nuget.org needs a policy for this repository and ci.yml.
+  # The packages stay private until a maintainer promotes the group on nuget.org.
+  stage:
+    name: Stage on NuGet
+    needs: [pack, test-package]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -138,11 +167,15 @@ jobs:
           name: nupkg
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
       - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         id: login
         with:
           user: angsanley
-      - run: dotnet nuget push "*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+      - name: Stage
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          for package in *.nupkg; do
+            dotnet package stage push "$package" --source https://api.nuget.org/v3/index.json --group "takumi-sharp-${GITHUB_REF_NAME//./-}"
+          done
