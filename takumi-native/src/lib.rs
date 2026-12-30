@@ -131,13 +131,13 @@ unsafe fn render_encoded(
 #[no_mangle]
 pub unsafe extern "C" fn global_font_context_load_and_store(data: *const u8, len: usize) -> bool {
     let data_arr = unsafe { std::slice::from_raw_parts(data, len) };
-    if let Err(e) = unsafe { &mut *std::ptr::addr_of_mut!(GLOBAL_FONTS) }
-        .register(FontResource::new(data_arr))
-    {
-        unsafe { set_last_error(e) };
-        return false;
+    match unsafe { &mut *std::ptr::addr_of_mut!(GLOBAL_FONTS) }.register(FontResource::new(data_arr)) {
+        // takumi accepts a truncated font but finds no faces in it.
+        Ok(families) if families.is_empty() => unsafe { set_last_error("The font has no usable faces") },
+        Ok(_) => return true,
+        Err(e) => unsafe { set_last_error(e) },
     }
-    true
+    false
 }
 
 /// Returns the last error that occurred in the global context.
