@@ -1,0 +1,124 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked
+
+  natives:
+    name: Build ${{ matrix.rid }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-2025
+            rust-target: x86_64-pc-windows-msvc
+            lib-name: takumi.dll
+          - rid: win-arm64
+            os: windows-2025
+            rust-target: aarch64-pc-windows-msvc
+            lib-name: takumi.dll
+          - rid: linux-x64
+            os: ubuntu-latest
+            rust-target: x86_64-unknown-linux-gnu
+            lib-name: libtakumi.so
+          - rid: linux-arm64
+            os: ubuntu-24.04-arm
+            rust-target: aarch64-unknown-linux-gnu
+            lib-name: libtakumi.so
+          - rid: osx-x64
+            os: macos-15-intel
+            rust-target: x86_64-apple-darwin
+            lib-name: libtakumi.dylib
+          - rid: osx-arm64
+            os: macos-15
+            rust-target: aarch64-apple-darwin
+            lib-name: libtakumi.dylib
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-target }}
+      - run: cargo build --locked --release --target ${{ matrix.rust-target }}
+      - name: Stage library
+        shell: bash
+        run: |
+          mkdir -p runtimes/${{ matrix.rid }}/native
+          cp target/${{ matrix.rust-target }}/release/${{ matrix.lib-name }} runtimes/${{ matrix.rid }}/native/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-${{ matrix.rid }}
+          path: runtimes/
+          if-no-files-found: error
+          retention-days: 7
+
+  pack:
+    name: Pack NuGet packages
+    needs: [test, natives]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/download-artifact@v8
+        with:
+          path: takumi-sharp/TakumiSharp.Native/runtimes/
+          pattern: native-*
+          merge-multiple: true
+      - name: Pack
+        working-directory: takumi-sharp
+        # A v1.2.3 tag sets the version of both packages, other builds use the .csproj version.
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; fi
+          dotnet pack -c Release -o ../nupkg ${version:+"-p:Version=$version"}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nupkg
+          path: nupkg/*.nupkg
+          if-no-files-found: error
+          retention-days: 30
+
+  # Uses NuGet trusted publishing, so nuget.org needs a policy for this repository and ci.yml.
+  publish:
+    name: Publish to NuGet
+    needs: pack
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: nupkg
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - uses: NuGet/login@v1
+        id: login
+        with:
+          user: angsanley
+      - run: dotnet nuget push "*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
