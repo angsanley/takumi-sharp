@@ -179,3 +179,20 @@ jobs:
           for package in *.nupkg; do
             dotnet package stage push "$package" --source https://api.nuget.org/v3/index.json --group "takumi-sharp-${GITHUB_REF_NAME//./-}"
           done
+
+  # A draft, because the packages are not public until a maintainer promotes them.
+  release:
+    name: Draft GitHub release
+    needs: stage
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          prerelease=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes "${prerelease[@]}"
