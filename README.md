@@ -121,7 +121,7 @@ foreach (var css in needs.IgnoredDeclarations)
     Console.WriteLine($"{css.Property}: {css.Value} ({css.Reason})");
 ```
 
-It also lists the `Images` to fetch, the `MissingCharacters` and the `UnresolvedFamilies`.
+It also lists the `Images` to fetch, the `MissingCharacters`, the `Fallbacks` to draw with `GraphemeImages`, and the `UnresolvedFamilies`.
 
 ## Upgrading to 0.1.0
 

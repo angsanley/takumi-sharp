@@ -359,11 +359,12 @@ public class RenderTests
         var needs = Takumi.Needs(new ContainerNode
         {
             Style = new Style { Color = "notacolor", FontFamily = "Missing, sans-serif" },
-            Children = [new TextNode { Text = "a𒀀 𒀀😀" }, Image("logo.png"), Image("data:image/svg+xml;base64," + Convert.ToBase64String(Svg))]
+            Children = [new TextNode { Text = "a𒀀 𒀀👨‍👩‍👧" }, Image("logo.png"), Image("data:image/svg+xml;base64," + Convert.ToBase64String(Svg))]
         }, Options(".a { colr: red } .b { width: wide } @unknown x { }"));
 
         Assert.Equal(["logo.png"], needs.Images);
-        Assert.Equal([new MissingCharacter("text", "𒀀"), new MissingCharacter("emoji", "😀")], needs.MissingCharacters);
+        Assert.Equal(["𒀀", "👨", "👩", "👧"], needs.MissingCharacters.Where(c => c != "\u200D"));
+        Assert.Equal([new Fallback("text", "𒀀"), new Fallback("emoji", "👨‍👩‍👧")], needs.Fallbacks);
         Assert.Equal(["Missing"], needs.UnresolvedFamilies);
         Assert.Equal(
             [("colr", "unknown-property", "style-sheet"), ("width", "invalid-value", "style-sheet"), ("@unknown", "unknown-at-rule", "style-sheet"), ("color", "invalid-value", "style-object")],
@@ -376,6 +377,7 @@ public class RenderTests
         var needs = Takumi.Needs(new TextNode { Text = "Hello", Tw = "text-xl" }, Options(".a { color: red }"));
         Assert.Empty(needs.Images);
         Assert.Empty(needs.MissingCharacters);
+        Assert.Empty(needs.Fallbacks);
         Assert.Empty(needs.UnresolvedFamilies);
         Assert.Empty(needs.IgnoredDeclarations);
     }

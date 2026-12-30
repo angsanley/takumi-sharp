@@ -10,8 +10,8 @@ use serde_json::value::RawValue;
 use takumi::prelude::{
     AnimatedGifOptions, AnimatedPngOptions, AnimatedWebpOptions, AnimationFormat, Cache, ColorScheme,
     DitheringAlgorithm, FontFamily, FontOverride, FontResource, FontSource, FontStyle, Fonts,
-    FromCssStr, GraphemeImages, ImageCacheMode, ImageSource, Lang, Node, OutputFormat, Quality, RenderOptions, SequentialScene,
-    SvgOptions, Viewport,
+    FromCssStr, GraphemeImages, ImageCacheMode, ImageSource, Lang, Node, OutputFormat, Quality,
+    RenderOptions, SequentialScene, SvgOptions, Viewport,
 };
 
 static GLOBAL_FONTS: LazyLock<RwLock<Fonts>> = LazyLock::new(|| RwLock::new(embedded_fonts()));
@@ -238,7 +238,8 @@ fn render_request(request: &str, images: Images) -> Result<Vec<u8>, Error> {
             let needs = takumi::needs(options.raster(first()?, images.clone(), &fonts)?);
             Ok(serde_json::to_vec(&serde_json::json!({
                 "images": needs.images,
-                "missingCharacters": needs.fallbacks,
+                "missingCharacters": needs.missing_characters,
+                "fallbacks": needs.fallbacks,
                 "unresolvedFamilies": needs.unresolved_families,
                 "ignoredDeclarations": needs.ignored_declarations,
             }))?)
@@ -273,6 +274,8 @@ fn register_font(data: &[u8], options: &str) -> Result<Vec<u8>, Error> {
         style,
         ..Default::default()
     });
+    // Decompressed before the lock, so a large font does not stall renders.
+    let font = font.into_resolved()?;
 
     let families = GLOBAL_FONTS.write().unwrap().register(font)?;
     // takumi accepts a truncated font but finds no faces in it.
