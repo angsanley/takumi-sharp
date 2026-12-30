@@ -1,44 +1,85 @@
-using System.Text.Json;
+using System.Text;
+using TakumiSharp.Internal;
 using TakumiSharp.Models;
 
 namespace TakumiSharp;
 
+/// <summary>
+/// The functions of the <c>takumi</c> crate. They throw an <see cref="InvalidOperationException"/> where the crate returns an error.
+/// </summary>
 public static class Takumi
 {
-  public static void LoadFont(string fontPath) => Internal.Renderer.LoadFont(fontPath);
-  public static void LoadFont(ReadOnlySpan<byte> fontData) => Internal.Renderer.LoadFont(fontData);
+  /// <summary>Draws one frame. <see cref="WriteImage"/> encodes it.</summary>
+  public static unsafe Bitmap Render(RenderOptions options)
+    => Native.Call("render", new { options }, (data, _) => ReadBitmap(ref data));
+
+  /// <summary>Encodes a bitmap to <paramref name="destination"/>.</summary>
+  public static void WriteImage(Bitmap image, Stream destination, OutputFormat format)
+    => destination.Write(Native.CallBytes("writeImage", new { image, format }));
+
+  /// <summary>Lays out a node tree without drawing it.</summary>
+  public static MeasuredNode Measure(RenderOptions options)
+    => Native.Call<MeasuredNode>("measure", new { options });
 
   /// <summary>
-  /// Renders a node tree to an encoded image.
+  /// Reports what a render would leave out: missing images, characters and fonts, and ignored CSS.
+  /// <see cref="Render"/> itself does not warn about these.
   /// </summary>
-  /// <param name="quality">0 to 100 for JPEG and WebP, ignored by other formats. By default JPEG uses 75 and WebP is lossless.</param>
-  /// <param name="images">Encoded image bytes keyed by the <c>Src</c> or CSS <c>url()</c> that references them. Takumi never reads files or URLs itself.</param>
-  public static byte[] Render(
-    NodeKind node,
-    int? width = null,
-    int? height = null,
-    float fontSize = 16f,
-    float devicePixelRatio = 1f,
-    ImageFormat format = ImageFormat.WebP,
-    int? quality = null,
-    IReadOnlyDictionary<string, byte[]>? images = null)
-  {
-    if (quality is < 0 or > 100)
+  public static RenderNeeds Needs(RenderOptions options)
+    => Native.Call<RenderNeeds>("needs", new { options });
+
+  /// <summary>Lists the characters that no registered font draws.</summary>
+  public static IReadOnlyList<Rune> UncoveredCharacters(RenderOptions options)
+    => Native.Call<List<Rune>>("uncoveredCharacters", new { options });
+
+  /// <summary>Renders a node tree to an SVG document.</summary>
+  public static string RenderSvg(SvgOptions options)
+    => Encoding.UTF8.GetString(Native.CallBytes("renderSvg", new { options }));
+
+  /// <summary>
+  /// Renders every frame of the scenes, one scene after the other. <see cref="WriteAnimation"/> needs much less memory.
+  /// </summary>
+  public static unsafe IReadOnlyList<AnimationFrame> RenderAnimation(IReadOnlyList<SequentialScene> scenes, int fps)
+    => Native.Call("renderAnimation", new { scenes, fps }, (data, length) =>
     {
-      throw new ArgumentOutOfRangeException(nameof(quality), quality, "Quality must be between 0 and 100");
-    }
+      var frames = new List<AnimationFrame>();
+      for (byte* end = data + length; data < end;)
+      {
+        int durationMs = *(int*)data;
+        data += sizeof(int);
+        frames.Add(new AnimationFrame(ReadBitmap(ref data), durationMs));
+      }
+      return frames;
+    });
 
-    string nodeJson = JsonSerializer.Serialize(node);
-    return Internal.Renderer.Render(
-      nodeJson,
-      width: width,
-      height: height,
-      fontSize: fontSize,
-      devicePixelRatio: devicePixelRatio,
-      format: format.ToInternalImageFormat(),
-      quality: quality,
-      images: images
-    );
+  /// <summary>
+  /// Renders scenes, one after the other, and encodes them to <paramref name="destination"/>. Every scene must have the same size.
+  /// </summary>
+  public static void WriteAnimation(IReadOnlyList<SequentialScene> scenes, int fps, AnimationFormat format, Stream destination)
+    => destination.Write(Native.CallBytes("writeAnimation", new { scenes, fps, format }));
+
+  /// <summary>Encodes frames of the same size as an animated GIF.</summary>
+  public static void WriteAnimatedGif(IReadOnlyList<AnimationFrame> frames, Stream destination, AnimatedGifOptions options)
+    => WriteAnimatedFrames(frames, destination, AnimationFormat.Gif(options));
+
+  /// <summary>Encodes frames of the same size as an animated PNG.</summary>
+  public static void WriteAnimatedPng(IReadOnlyList<AnimationFrame> frames, Stream destination, AnimatedPngOptions options)
+    => WriteAnimatedFrames(frames, destination, AnimationFormat.Apng(options));
+
+  /// <summary>Encodes frames of the same size as an animated WebP.</summary>
+  public static void WriteAnimatedWebp(IReadOnlyList<AnimationFrame> frames, Stream destination, AnimatedWebpOptions options)
+    => WriteAnimatedFrames(frames, destination, AnimationFormat.WebP(options));
+
+  static void WriteAnimatedFrames(IReadOnlyList<AnimationFrame> frames, Stream destination, AnimationFormat format)
+    => destination.Write(Native.CallBytes("writeAnimatedFrames", new { frames, format }));
+
+  /// <summary>Reads what <c>push_bitmap</c> in takumi-native writes, and moves past it.</summary>
+  static unsafe Bitmap ReadBitmap(ref byte* data)
+  {
+    int width = *(int*)data;
+    int height = *((int*)data + 1);
+    var pixels = new ReadOnlySpan<byte>(data + 8, checked(width * height * 4)).ToArray();
+    data += 8 + pixels.Length;
+    return new Bitmap(width, height, pixels);
   }
-
 }

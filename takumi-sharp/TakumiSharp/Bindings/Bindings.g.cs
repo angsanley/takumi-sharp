@@ -19,118 +19,71 @@ namespace TakumiSharp.Bindings
 
 
         /// <summary>
-        ///  Loads and stores font data into the global font context.
+        ///  Runs one JSON request.
         ///
         ///  # Safety
         ///
-        ///  - `data` must be a valid pointer to a byte array of at least `len` bytes.
-        ///  - The data must remain valid for the duration of this call.
+        ///  - `request`, and the `blobs_len` blobs at `blobs`, must be valid for the duration of this call.
+        ///  - The `objects_len` pointers at `objects` must come from `call`, and not be freed before it returns.
+        ///  - `blobs` and `objects` may be null when their length is 0.
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "global_font_context_load_and_store", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        [return: MarshalAs(UnmanagedType.U1)]
-        internal static extern bool global_font_context_load_and_store(byte* data, nuint len);
+        [DllImport(__DllName, EntryPoint = "call", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern CallResult call(Blob request, Blob* blobs, nuint blobs_len, void** objects, nuint objects_len);
 
         /// <summary>
-        ///  Returns the last error that occurred in the global context.
+        ///  Releases the bytes of a `CallResult`.
         ///
         ///  # Safety
         ///
-        ///  - The returned pointer must not be used after the global context is dropped.
+        ///  - `data` and `len` must come from one `CallResult`, and be freed only once.
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "get_last_error", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern byte* get_last_error();
+        [DllImport(__DllName, EntryPoint = "free_buffer", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void free_buffer(byte* data, nuint len);
 
         /// <summary>
-        ///  Renders a node to an encoded image. Returns null on failure, see `get_last_error`.
+        ///  Releases the object of a `CallResult`.
         ///
         ///  # Safety
         ///
-        ///  - `node_str` must be a valid null-terminated C string pointer.
-        ///  - `quality` is 0 to 100 for JPEG and lossy WebP, or -1 for the format's default.
-        ///  - `images` must point to `images_len` valid entries, it may be null when `images_len` is 0.
-        ///  - `out_len` must be a valid pointer, it receives the length of the returned buffer.
-        ///  - The returned buffer must be released with `free_image`.
+        ///  - `object` must come from a `CallResult`, and be freed only once.
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "render_image", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern byte* render_image(byte* node_str, Viewport viewport, ImageFormat format, int quality, ImageResource* images, nuint images_len, nuint* out_len);
-
-        /// <summary>
-        ///  Releases a buffer returned by `render_image`.
-        ///
-        ///  # Safety
-        ///
-        ///  - `data` and `len` must come from a single `render_image` call, and be freed only once.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "free_image", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern void free_image(byte* data, nuint len);
+        [DllImport(__DllName, EntryPoint = "free_object", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void free_object(void* @object);
 
 
     }
 
     /// <summary>
-    ///  The viewport for the image renderer.
+    ///  Borrowed bytes. `data` may be null when `len` is 0.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
-    internal unsafe partial struct Viewport
+    internal unsafe partial struct Blob
     {
-        /// <summary>
-        ///  The width of the viewport in pixels, or -1 for none/auto.
-        /// </summary>
-        public int width;
-        /// <summary>
-        ///  The height of the viewport in pixels, or -1 for none/auto.
-        /// </summary>
-        public int height;
-        /// <summary>
-        ///  The font size in pixels, used for em and rem units.
-        /// </summary>
-        public float font_size;
-        /// <summary>
-        ///  The device pixel ratio
-        /// </summary>
-        public float device_pixel_ratio;
-    }
-
-    /// <summary>
-    ///  Encoded image bytes that nodes reference by `src`.
-    /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal unsafe partial struct ImageResource
-    {
-        /// <summary>
-        ///  The `src` to match, as a null-terminated C string.
-        /// </summary>
-        public byte* src;
-        /// <summary>
-        ///  The encoded image bytes.
-        /// </summary>
         public byte* data;
-        /// <summary>
-        ///  The length of `data` in bytes.
-        /// </summary>
         public nuint len;
     }
 
-
-    internal enum ImageFormat : byte
+    /// <summary>
+    ///  The result of `call`.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct CallResult
     {
         /// <summary>
-        ///  An Image in PNG Format
+        ///  The error message in UTF-8 when `is_error` is 1, else the bytes the request returns. Release it with `free_buffer`.
         /// </summary>
-        Png,
+        public byte* data;
+        public nuint len;
         /// <summary>
-        ///  An Image in JPEG Format
+        ///  The object the request made, or null. Release it with `free_object`.
         /// </summary>
-        Jpeg,
+        public void* @object;
         /// <summary>
-        ///  An Image in lossless WEBP Format
+        ///  1 or 0, because .NET cannot return a struct that holds a bool.
         /// </summary>
-        WebP,
-        /// <summary>
-        ///  An Image in ICO Format, at most 256 pixels on a side
-        /// </summary>
-        Ico,
+        public byte is_error;
     }
+
 
 
 }

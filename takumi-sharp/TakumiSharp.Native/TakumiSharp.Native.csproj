@@ -7,12 +7,16 @@
     <!-- NuGet Package Metadata -->
     <PackageId>TakumiSharp.Native</PackageId>
     <Description>Native runtime libraries for TakumiSharp</Description>
+    <!-- The libraries embed the Geist font. -->
+    <PackageLicenseExpression>MIT AND OFL-1.1</PackageLicenseExpression>
     <IncludeContentInPack>true</IncludeContentInPack>
     <IncludeBuildOutput>false</IncludeBuildOutput>
   </PropertyGroup>
 
   <!-- Include native libraries for each platform -->
   <ItemGroup>
+    <None Include="../../takumi-native/assets/Geist-OFL.txt" Pack="true" PackagePath="/" Visible="false" />
+
     <!-- Windows x64 -->
     <None Include="runtimes/win-x64/native/**/*"
       Pack="true"
