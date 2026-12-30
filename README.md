@@ -79,7 +79,9 @@ new ContainerNode {
 0.1.0 moves from Takumi 0.66 to 2.24, which follows CSS defaults more closely. Update `TakumiSharp` and `TakumiSharp.Native` together, and check your layouts for these:
 
 - `display` defaults to `inline`, not `flex`
-- `border-style` defaults to `none`, so a border needs `BorderStyle = "solid"` as well as a width
+- `border-style` defaults to `none`, so a border needs `BorderStyle = "solid"`. With a style and no width, it is 3px wide
+- `transform-origin` and `object-position` default to the center, not the top left
+- A negative `scale` mirrors the node instead of hiding it
 - `position` defaults to `static`, so the parent of an absolutely positioned node needs `relative`
 - Invalid or unsupported CSS values are ignored instead of throwing
 - An output image can't be larger than 64 megapixels. With an auto `width` or `height`, `devicePixelRatio` counts toward that
