@@ -52,6 +52,8 @@ internal class Renderer
   /// <param name="fontSize">Font size in pixels (default: 16)</param>
   /// <param name="devicePixelRatio">Device pixel ratio (default: 1)</param>
   /// <param name="format">Output image format (default: PNG)</param>
+  /// <param name="quality">JPEG and WebP quality from 0 to 100, or null for the format's default</param>
+  /// <param name="images">Encoded image bytes keyed by the src that references them</param>
   /// <returns>The encoded image data</returns>
   /// <exception cref="InvalidOperationException">Thrown when rendering fails</exception>
   internal static unsafe byte[] Render(
@@ -60,7 +62,9 @@ internal class Renderer
       int? height = null,
       float fontSize = 16f,
       float devicePixelRatio = 1f,
-      ImageFormat format = ImageFormat.WebP)
+      ImageFormat format = ImageFormat.WebP,
+      int? quality = null,
+      IReadOnlyDictionary<string, byte[]>? images = null)
   {
     var viewport = new Viewport
     {
@@ -72,35 +76,47 @@ internal class Renderer
 
     byte[] nodeBytes = Encoding.UTF8.GetBytes(nodeJson + '\0');
 
-    ulong size;
-    fixed (byte* nodePtr = nodeBytes)
+    byte* image;
+    nuint length;
+    var resources = new ImageResource[images?.Count ?? 0];
+    var pins = new List<System.Buffers.MemoryHandle>(resources.Length * 2);
+    try
     {
-      size = NativeBindings.render_calculate_buffer_size_with_format(nodePtr, viewport, format);
+      foreach (var (src, data) in images ?? new Dictionary<string, byte[]>())
+      {
+        var srcPin = Encoding.UTF8.GetBytes(src + '\0').AsMemory().Pin();
+        pins.Add(srcPin);
+        var dataPin = data.AsMemory().Pin();
+        pins.Add(dataPin);
+        resources[pins.Count / 2 - 1] = new ImageResource { src = (byte*)srcPin.Pointer, data = (byte*)dataPin.Pointer, len = (nuint)data.Length };
+      }
+
+      fixed (byte* nodePtr = nodeBytes)
+      fixed (ImageResource* resourcesPtr = resources)
+      {
+        image = NativeBindings.render_image(nodePtr, viewport, format, quality ?? -1, resourcesPtr, (nuint)resources.Length, &length);
+      }
+    }
+    finally
+    {
+      pins.ForEach(pin => pin.Dispose());
     }
 
-    if (size == 0)
-    {
-      var errorPtr = (nint)NativeBindings.get_last_error();
-      var errorMsg = errorPtr != 0 ? System.Runtime.InteropServices.Marshal.PtrToStringUTF8(errorPtr) : "Unknown error";
-      throw new InvalidOperationException($"Failed to calculate buffer size for rendering: {errorMsg}");
-    }
-
-    byte[] buffer = new byte[size];
-    bool success;
-    fixed (byte* nodePtr = nodeBytes)
-    fixed (byte* bufferPtr = buffer)
-    {
-      success = NativeBindings.render_to_buffer_with_format(nodePtr, viewport, format, bufferPtr, size);
-    }
-
-    if (!success)
+    if (image == null)
     {
       var errorPtr = (nint)NativeBindings.get_last_error();
       var errorMsg = errorPtr != 0 ? System.Runtime.InteropServices.Marshal.PtrToStringUTF8(errorPtr) : "Unknown error";
       throw new InvalidOperationException($"Failed to render node: {errorMsg}");
     }
 
-    return buffer;
+    try
+    {
+      return new ReadOnlySpan<byte>(image, checked((int)length)).ToArray();
+    }
+    finally
+    {
+      NativeBindings.free_image(image, length);
+    }
   }
 
   /// <summary>

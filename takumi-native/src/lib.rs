@@ -1,8 +1,10 @@
-use std::{ffi::CStr, sync::LazyLock};
+use std::{collections::HashMap, ffi::CStr, sync::LazyLock};
 
-use takumi::{layout::node::NodeKind, rendering::RenderOptionsBuilder, GlobalContext};
+use takumi::prelude::{
+    Cache, FontResource, Fonts, ImageCacheMode, Node, OutputFormat, Quality, RenderOptions,
+};
 
-static mut GLOBAL_CONTEXT: LazyLock<GlobalContext> = LazyLock::new(GlobalContext::default);
+static mut GLOBAL_FONTS: LazyLock<Fonts> = LazyLock::new(Fonts::default);
 static mut GLOBAL_LAST_ERROR: Option<std::ffi::CString> = None;
 
 unsafe fn set_last_error(err: impl std::fmt::Display) {
@@ -24,22 +26,15 @@ pub struct Viewport {
     pub device_pixel_ratio: f32,
 }
 
-impl From<Viewport> for takumi::layout::Viewport {
+impl From<Viewport> for takumi::prelude::Viewport {
     fn from(value: Viewport) -> Self {
-        Self {
-            width: if value.width < 0 {
-                None
-            } else {
-                Some(value.width as u32)
-            },
-            height: if value.height < 0 {
-                None
-            } else {
-                Some(value.height as u32)
-            },
-            font_size: value.font_size,
-            device_pixel_ratio: value.device_pixel_ratio,
-        }
+        // A negative dimension means none/auto.
+        Self::new((
+            u32::try_from(value.width).ok(),
+            u32::try_from(value.height).ok(),
+        ))
+        .with_font_size(value.font_size)
+        .with_device_pixel_ratio(value.device_pixel_ratio)
     }
 }
 
@@ -51,66 +46,80 @@ pub enum ImageFormat {
     /// An Image in JPEG Format
     Jpeg,
 
-    /// An Image in GIF Format
-    Gif,
-
-    /// An Image in WEBP Format
+    /// An Image in lossless WEBP Format
     WebP,
 
-    /// An Image in general PNM Format
-    Pnm,
-
-    /// An Image in TIFF Format
-    Tiff,
-
-    /// An Image in TGA Format
-    Tga,
-
-    /// An Image in DDS Format
-    Dds,
-
-    /// An Image in BMP Format
-    Bmp,
-
-    /// An Image in ICO Format
+    /// An Image in ICO Format, at most 256 pixels on a side
     Ico,
-
-    /// An Image in Radiance HDR Format
-    Hdr,
-
-    /// An Image in OpenEXR Format
-    OpenExr,
-
-    /// An Image in farbfeld Format
-    Farbfeld,
-
-    /// An Image in AVIF Format
-    Avif,
-
-    /// An Image in QOI Format
-    Qoi,
 }
 
-impl From<ImageFormat> for takumi::image::ImageFormat {
-    fn from(value: ImageFormat) -> Self {
-        match value {
-            ImageFormat::Png => Self::Png,
-            ImageFormat::Jpeg => Self::Jpeg,
-            ImageFormat::Gif => Self::Gif,
-            ImageFormat::WebP => Self::WebP,
-            ImageFormat::Pnm => Self::Pnm,
-            ImageFormat::Tiff => Self::Tiff,
-            ImageFormat::Tga => Self::Tga,
-            ImageFormat::Dds => Self::Dds,
-            ImageFormat::Bmp => Self::Bmp,
-            ImageFormat::Ico => Self::Ico,
-            ImageFormat::Hdr => Self::Hdr,
-            ImageFormat::OpenExr => Self::OpenExr,
-            ImageFormat::Farbfeld => Self::Farbfeld,
-            ImageFormat::Avif => Self::Avif,
-            ImageFormat::Qoi => Self::Qoi,
-        }
+/// `quality` is `None` for the default: 75 for JPEG, lossless for WebP.
+fn output_format(format: ImageFormat, quality: Option<Quality>) -> OutputFormat {
+    match (format, quality) {
+        (ImageFormat::Png, _) => OutputFormat::Png,
+        (ImageFormat::Jpeg, quality) => OutputFormat::Jpeg {
+            quality: quality.unwrap_or_default(),
+        },
+        (ImageFormat::WebP, Some(quality)) => OutputFormat::WebP { quality },
+        (ImageFormat::WebP, None) => OutputFormat::WebPLossless,
+        (ImageFormat::Ico, _) => OutputFormat::Ico,
     }
+}
+
+/// Encoded image bytes that nodes reference by `src`.
+#[repr(C)]
+pub struct ImageResource {
+    /// The `src` to match, as a null-terminated C string.
+    pub src: *const std::ffi::c_char,
+    /// The encoded image bytes.
+    pub data: *const u8,
+    /// The length of `data` in bytes.
+    pub len: usize,
+}
+
+/// Renders a JSON node tree and encodes it.
+///
+/// # Safety
+///
+/// - `node_str` must be null or a valid null-terminated C string pointer.
+/// - Every pointer in `images` must be valid.
+unsafe fn render_encoded(
+    node_str: *const std::ffi::c_char,
+    viewport: Viewport,
+    format: OutputFormat,
+    images: &[ImageResource],
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    if node_str.is_null() {
+        return Err("node_str is null".into());
+    }
+
+    let node: Node = serde_json::from_str(CStr::from_ptr(node_str).to_str()?)?;
+    let mut sources = HashMap::new();
+    for image in images {
+        let src = CStr::from_ptr(image.src).to_str()?;
+        let data = if image.len == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(image.data, image.len)
+        };
+        let source = Cache::shared()
+            .decode_image(data, ImageCacheMode::Auto)
+            .map_err(|e| format!("Failed to load image '{src}': {e}"))?;
+        sources.insert(src.into(), source);
+    }
+
+    let image = takumi::render(
+        RenderOptions::builder()
+            .viewport(viewport.into())
+            .node(node)
+            .fonts(&*std::ptr::addr_of!(GLOBAL_FONTS))
+            .images(sources)
+            .build(),
+    )?;
+
+    let mut bytes = Vec::new();
+    takumi::write_image(&image, &mut bytes, format)?;
+    Ok(bytes)
 }
 
 /// Loads and stores font data into the global font context.
@@ -122,78 +131,13 @@ impl From<ImageFormat> for takumi::image::ImageFormat {
 #[no_mangle]
 pub unsafe extern "C" fn global_font_context_load_and_store(data: *const u8, len: usize) -> bool {
     let data_arr = unsafe { std::slice::from_raw_parts(data, len) };
-    if let Err(e) = unsafe { &mut *std::ptr::addr_of_mut!(GLOBAL_CONTEXT) }
-        .font_context
-        .load_and_store(data_arr, None, None)
+    if let Err(e) = unsafe { &mut *std::ptr::addr_of_mut!(GLOBAL_FONTS) }
+        .register(FontResource::new(data_arr))
     {
         unsafe { set_last_error(e) };
         return false;
     }
     true
-}
-
-/// Calculates the required buffer size for rendering a node to an image.
-///
-/// # Safety
-///
-/// - `node_str` must be a valid null-terminated C string pointer.
-#[no_mangle]
-pub unsafe extern "C" fn render_calculate_buffer_size_with_format(
-    node_str: *const std::ffi::c_char,
-    viewport: Viewport,
-    format: ImageFormat,
-) -> u64 {
-    if node_str.is_null() {
-        unsafe { set_last_error("node_str is null") };
-        return 0;
-    }
-
-    let node_str = match CStr::from_ptr(node_str).to_str() {
-        Ok(s) => s,
-        Err(e) => {
-            unsafe { set_last_error(e) };
-            return 0;
-        }
-    };
-
-    let node: NodeKind = match serde_json::from_str(node_str) {
-        Ok(n) => n,
-        Err(e) => {
-            unsafe { set_last_error(e) };
-            return 0;
-        }
-    };
-
-    let opt = match RenderOptionsBuilder::default()
-        .viewport(viewport.into())
-        .node(node)
-        .global(unsafe { &*std::ptr::addr_of!(GLOBAL_CONTEXT) })
-        .build()
-    {
-        Ok(o) => o,
-        Err(e) => {
-            unsafe { set_last_error(e) };
-            return 0;
-        }
-    };
-
-    let img_format: takumi::image::ImageFormat = format.into();
-
-    let image = match takumi::rendering::render(opt) {
-        Ok(img) => img,
-        Err(e) => {
-            unsafe { set_last_error(e) };
-            return 0;
-        }
-    };
-
-    let mut cursor = std::io::Cursor::new(Vec::new());
-    if let Err(e) = image.write_to(&mut cursor, img_format) {
-        unsafe { set_last_error(e) };
-        return 0;
-    }
-
-    cursor.into_inner().len() as u64
 }
 
 /// Returns the last error that occurred in the global context.
@@ -209,77 +153,85 @@ pub unsafe extern "C" fn get_last_error() -> *const std::ffi::c_char {
     }
 }
 
-/// Renders a node to an image and writes it to a buffer.
+/// Renders a node to an encoded image. Returns null on failure, see `get_last_error`.
 ///
 /// # Safety
 ///
 /// - `node_str` must be a valid null-terminated C string pointer.
-/// - `out_buffer` must be a valid pointer to a buffer of at least `buffer_len` bytes.
-/// - The buffer must remain valid for the duration of this call.
+/// - `quality` is 0 to 100 for JPEG and lossy WebP, or -1 for the format's default.
+/// - `images` must point to `images_len` valid entries, it may be null when `images_len` is 0.
+/// - `out_len` must be a valid pointer, it receives the length of the returned buffer.
+/// - The returned buffer must be released with `free_image`.
 #[no_mangle]
-pub unsafe extern "C" fn render_to_buffer_with_format(
+pub unsafe extern "C" fn render_image(
     node_str: *const std::ffi::c_char,
     viewport: Viewport,
     format: ImageFormat,
-    out_buffer: *mut u8,
-    buffer_len: u64,
-) -> bool {
-    if node_str.is_null() || out_buffer.is_null() || buffer_len == 0 {
-         unsafe { set_last_error("Invalid arguments: null pointer or zero buffer length") };
-        return false;
-    }
+    quality: i32,
+    images: *const ImageResource,
+    images_len: usize,
+    out_len: *mut usize,
+) -> *mut u8 {
+    let quality = u8::try_from(quality).ok().map(Quality::new);
+    let images = if images_len == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(images, images_len) }
+    };
 
-    let node_str = match CStr::from_ptr(node_str).to_str() {
-        Ok(s) => s,
+    match unsafe { render_encoded(node_str, viewport, output_format(format, quality), images) } {
+        Ok(bytes) => {
+            let bytes = bytes.into_boxed_slice();
+            unsafe { *out_len = bytes.len() };
+            Box::into_raw(bytes).cast()
+        }
         Err(e) => {
             unsafe { set_last_error(e) };
-            return false;
+            std::ptr::null_mut()
         }
-    };
+    }
+}
 
-    let node: NodeKind = match serde_json::from_str(node_str) {
-        Ok(n) => n,
-        Err(e) => {
-            unsafe { set_last_error(e) };
-            return false;
-        }
-    };
+/// Releases a buffer returned by `render_image`.
+///
+/// # Safety
+///
+/// - `data` and `len` must come from a single `render_image` call, and be freed only once.
+#[no_mangle]
+pub unsafe extern "C" fn free_image(data: *mut u8, len: usize) {
+    drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(data, len)) });
+}
 
-    let opt = match RenderOptionsBuilder::default()
-        .viewport(viewport.into())
-        .node(node)
-        .global(unsafe { &*std::ptr::addr_of!(GLOBAL_CONTEXT) })
-        .build()
-    {
-        Ok(o) => o,
-        Err(e) => {
-            unsafe { set_last_error(e) };
-            return false;
-        }
-    };
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let img_format: takumi::image::ImageFormat = format.into();
+    const SVG: &[u8] = b"<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64'><circle cx='32' cy='32' r='30' fill='red'/></svg>";
 
-    let image = match takumi::rendering::render(opt) {
-        Ok(img) => img,
-        Err(e) => {
-             unsafe { set_last_error(e) };
-            return false;
-        }
-    };
-
-    let mut cursor = std::io::Cursor::new(Vec::new());
-    if let Err(e) = image.write_to(&mut cursor, img_format) {
-         unsafe { set_last_error(e) };
-        return false;
+    fn render(format: OutputFormat, data: Option<&[u8]>) -> Result<Vec<u8>, String> {
+        let viewport = Viewport { width: 64, height: 64, font_size: 16.0, device_pixel_ratio: 1.0 };
+        let images: Vec<_> = data
+            .map(|data| ImageResource { src: c"a.svg".as_ptr(), data: data.as_ptr(), len: data.len() })
+            .into_iter()
+            .collect();
+        let node = c"{\"type\":\"image\",\"src\":\"a.svg\",\"width\":64,\"height\":64}";
+        unsafe { render_encoded(node.as_ptr(), viewport, format, &images) }.map_err(|e| e.to_string())
     }
 
-    let bytes = cursor.into_inner();
-    if bytes.len() > buffer_len as usize {
-        unsafe { set_last_error("Buffer too small") };
-        return false;
+    #[test]
+    fn draws_images_by_src() {
+        assert_ne!(render(OutputFormat::Png, Some(SVG)), render(OutputFormat::Png, None));
+        assert!(render(OutputFormat::Png, Some(b"junk")).unwrap_err().contains("a.svg"));
+        assert!(render(OutputFormat::Png, Some(b"")).is_err());
     }
 
-    std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buffer, bytes.len());
-    true
+    #[test]
+    fn quality_picks_the_encoder() {
+        let quality = |q| Some(Quality::new(q));
+        assert_eq!(output_format(ImageFormat::WebP, None), OutputFormat::WebPLossless);
+        assert_eq!(output_format(ImageFormat::Jpeg, None), OutputFormat::Jpeg { quality: Quality::new(75) });
+        let low = render(output_format(ImageFormat::Jpeg, quality(1)), Some(SVG)).unwrap();
+        let high = render(output_format(ImageFormat::Jpeg, quality(100)), Some(SVG)).unwrap();
+        assert!(low.len() < high.len());
+    }
 }

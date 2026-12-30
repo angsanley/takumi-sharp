@@ -42,9 +42,24 @@ File.WriteAllBytes("output.png", byteResult);
 
 ## Available Nodes
 
-- **ContainerNode** - A flex container for grouping and laying out child nodes
+- **ContainerNode** - Groups and lays out child nodes. Defaults to `display: inline` like CSS, so add `flex` or `grid` when you need it
 - **TextNode** - Renders text with customizable styling
-- **ImageNode** - Displays images from URLs or local paths
+- **ImageNode** - Displays an image from a data URI, inline SVG, or bytes passed to `Render`
+
+## Images
+
+Takumi doesn't read files or fetch URLs. Load the bytes yourself and pass them in, keyed by `Src`:
+
+```csharp
+Takumi.Render(
+    node: new ImageNode { Src = "logo.png", Width = 200, Height = 200 },
+    images: new Dictionary<string, byte[]> { ["logo.png"] = File.ReadAllBytes("./logo.png") },
+    format: ImageFormat.Jpeg,
+    quality: 90
+);
+```
+
+`quality` goes from 0 to 100. By default JPEG uses 75 and WebP is lossless.
 
 ## Styling
 
@@ -52,12 +67,24 @@ TakumiSharp uses Tailwind CSS utility classes for styling. Apply styles using th
 
 ```csharp
 new ContainerNode {
-    Tw = "flex flex-row gap-4 p-8 bg-gradient-to-r from-blue-500 to-purple-500",
+    Tw = "flex flex-row gap-4 p-8 bg-linear-to-r from-blue-500 to-purple-500",
     Children = [
         new TextNode { Text = "Styled Text", Tw = "text-white text-2xl font-bold" }
     ]
 }
 ```
+
+## Upgrading to 0.1.0
+
+0.1.0 moves from Takumi 0.66 to 2.24, which follows CSS defaults more closely. Update `TakumiSharp` and `TakumiSharp.Native` together, and check your layouts for these:
+
+- `display` defaults to `inline`, not `flex`
+- `border-style` defaults to `none`, so a border needs `BorderStyle = "solid"` as well as a width
+- `position` defaults to `static`, so the parent of an absolutely positioned node needs `relative`
+- Invalid or unsupported CSS values are ignored instead of throwing
+- An output image can't be larger than 64 megapixels. With an auto `width` or `height`, `devicePixelRatio` counts toward that
+- `ScaleX`, `ScaleY`, `TranslateX` and `TranslateY` are gone from `Style`, use `Scale` and `Translate`
+- `ImageFormat` only has `Png`, `Jpeg`, `WebP` and `Ico`, the other formats never worked
 
 ## License
 
