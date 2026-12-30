@@ -179,4 +179,139 @@ public class RenderTests
             else Png(new TextNode { Text = $"Hello {i}" });
         });
     }
+
+    static RenderOptions Options(params string[] css) => new() { Width = 64, Height = 64, Format = ImageFormat.Png, Css = css };
+
+    static readonly ContainerNode Square = new() { ClassName = "square", Style = new Style { Width = 64, Height = 64 } };
+
+    static byte[] Solid(string color) => Png(Box(new Style { Width = 64, Height = 64, BackgroundColor = color }));
+
+    [Fact]
+    public void Css_matches_each_kind_of_selector()
+    {
+        var node = new ContainerNode
+        {
+            TagName = "main", ClassName = "a b", Id = "root", Attributes = new() { ["data-x"] = "1" },
+            Style = new Style { Width = 64, Height = 64 }
+        };
+        foreach (var selector in new[] { "main", ".b", "#root", "[data-x='1']" })
+            Assert.Equal(Solid("red"), Takumi.Render(node, Options($"{selector} {{ background: red }}")));
+        Assert.NotEqual(Solid("red"), Takumi.Render(node, Options(".c { background: red }")));
+    }
+
+    [Fact]
+    public void Color_scheme_picks_the_media_query()
+    {
+        var options = Options(".square { background: red } @media (prefers-color-scheme: dark) { .square { background: blue } }");
+        Assert.Equal(Solid("red"), Takumi.Render(Square, options));
+        options.ColorScheme = ColorScheme.Dark;
+        Assert.Equal(Solid("blue"), Takumi.Render(Square, options));
+    }
+
+    [Fact]
+    public void Time_ms_moves_a_css_animation()
+    {
+        var options = Options("@keyframes k { from { width: 0px } to { width: 64px } } .bar { height: 64px; background: red; animation: k 1s linear both }");
+        var bar = new ContainerNode { Tw = "flex", Children = [new ContainerNode { ClassName = "bar" }] };
+        options.TimeMs = 500;
+        Assert.Equal(Png(Box(new Style { Width = 32, Height = 64, BackgroundColor = "red" })), Takumi.Render(bar, options));
+    }
+
+    [Fact]
+    public void Grapheme_images_replace_an_emoji()
+    {
+        var options = Options();
+        var text = new TextNode { Text = "😀", Style = new Style { FontSize = 40 } };
+        var without = Takumi.Render(text, options);
+        options.GraphemeImages = new Dictionary<string, string> { ["😀"] = "emoji" };
+        options.Images = new Dictionary<string, byte[]> { ["emoji"] = Svg };
+        Assert.NotEqual(without, Takumi.Render(text, options));
+    }
+
+    [Fact]
+    public void Font_families_pick_the_built_in_font()
+    {
+        var options = Options();
+        var loaded = Takumi.Render(Text(1), options);
+        options.FontFamilies = ["Geist"];
+        Assert.NotEqual(loaded, Takumi.Render(Text(1), options));
+    }
+
+    [Fact]
+    public void Lang_reaches_css_and_must_be_valid()
+    {
+        var options = Options(":lang(ja) { background: red }");
+        var node = new ContainerNode { Lang = "ja", Style = new Style { Width = 64, Height = 64 } };
+        Assert.Equal(Solid("red"), Takumi.Render(node, options));
+        options.Lang = "not a language";
+        Assert.Throws<InvalidOperationException>(() => Takumi.Render(node, options));
+    }
+
+    [Fact]
+    public void Dithering_debug_borders_and_lossless_change_the_output()
+    {
+        var node = new ContainerNode { Style = new Style { Width = 64, Height = 64, BackgroundImage = "linear-gradient(37deg, #101010, #131313)" } };
+        var plain = Takumi.Render(node, Options());
+        Assert.NotEqual(plain, Takumi.Render(node, new RenderOptions { Width = 64, Height = 64, Format = ImageFormat.Png, Dithering = Dithering.OrderedBayer }));
+        Assert.NotEqual(plain, Takumi.Render(node, new RenderOptions { Width = 64, Height = 64, Format = ImageFormat.Png, DrawDebugBorder = true }));
+        Assert.Equal(
+            Takumi.Render(node, new RenderOptions { Width = 64, Height = 64 }),
+            Takumi.Render(node, new RenderOptions { Width = 64, Height = 64, Quality = 1, Lossless = true }));
+    }
+
+    [Fact]
+    public void Renders_an_svg_document()
+    {
+        var svg = Takumi.RenderSvg(Square, Options(".square { background: #ff0000 }"));
+        Assert.StartsWith("<svg", svg);
+        Assert.Contains("64", svg);
+        Assert.NotEqual(svg, Takumi.RenderSvg(Square));
+    }
+
+    [Fact]
+    public void Measures_children_and_text()
+    {
+        var root = Takumi.Measure(new ContainerNode
+        {
+            Style = new Style { Display = "flex", Width = 200, Height = 100 },
+            Children = [Box(new Style { Width = 50, Height = 20 }), Box(new Style { Width = 30, Height = 20 }), new TextNode { Text = "Hello" }]
+        });
+        Assert.Equal((200, 100), (root.Width, root.Height));
+        Assert.Equal((30, 20), (root.Children[1].Width, root.Children[1].Height));
+        Assert.Equal([1, 0, 0, 1, 50, 0], root.Children[1].Transform);
+        Assert.Equal("Hello", string.Concat(root.Children[2].Runs.Select(run => run.Text)));
+    }
+
+    [Theory]
+    [InlineData(AnimationFormat.WebP, "52494646", "ANIM")]
+    [InlineData(AnimationFormat.Apng, "89504E47", "acTL")]
+    [InlineData(AnimationFormat.Gif, "47494638", "NETSCAPE")]
+    public void Renders_an_animation(AnimationFormat format, string magic, string marker)
+    {
+        AnimationScene Scene(string color) => new(Box(new Style { Width = 64, Height = 64, BackgroundColor = color }), 200);
+        var bytes = Takumi.RenderAnimation([Scene("red"), Scene("blue")], new AnimationOptions { Width = 64, Height = 64, Fps = 10, Format = format });
+        Assert.StartsWith(magic, Convert.ToHexString(bytes));
+        Assert.Contains(marker, Encoding.Latin1.GetString(bytes));
+    }
+
+    [Fact]
+    public void An_animation_needs_scenes_and_a_valid_fps()
+    {
+        AnimationScene[] scenes = [new(Square, 200)];
+        void Render(AnimationScene[] scenes, int fps)
+            => Takumi.RenderAnimation(scenes, new AnimationOptions { Width = 64, Height = 64, Fps = fps });
+        Render(scenes, 10);
+        Assert.Contains("scene", Assert.Throws<InvalidOperationException>(() => Render([], 10)).Message);
+        Assert.Contains("fps", Assert.Throws<InvalidOperationException>(() => Render(scenes, 0)).Message);
+        Assert.Throws<InvalidOperationException>(() => Render(scenes, 1000));
+    }
+
+    [Fact]
+    public void Nodes_can_nest_64_levels()
+    {
+        NodeKind Nest(int depth) => depth == 1 ? new TextNode { Text = "deep" } : new ContainerNode { Children = [Nest(depth - 1)] };
+        Assert.NotEqual(Png(new ContainerNode()), Png(Nest(64)));
+        Assert.Equal(64, Size(Takumi.RenderAnimation([new(Nest(64), 100)], new AnimationOptions { Width = 64, Height = 64, Fps = 10, Format = AnimationFormat.Apng })).Width);
+        Assert.Contains("recursion limit", Assert.Throws<InvalidOperationException>(() => Png(Nest(65))).Message);
+    }
 }

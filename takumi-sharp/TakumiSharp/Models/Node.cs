@@ -7,9 +7,7 @@ namespace TakumiSharp.Models;
 [JsonDerivedType(typeof(ContainerNode), "container")]
 [JsonDerivedType(typeof(ImageNode), "image")]
 [JsonDerivedType(typeof(TextNode), "text")]
-public abstract class NodeKind { }
-
-public class ContainerNode : NodeKind
+public abstract class NodeKind
 {
     [JsonPropertyName("preset")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -18,27 +16,49 @@ public class ContainerNode : NodeKind
     [JsonPropertyName("style")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Style? Style { get; set; }
-
-    [JsonPropertyName("children")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public List<NodeKind>? Children { get; set; }
 
     [JsonPropertyName("tw")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TailwindValues? Tw { get; set; }
 
+    /// <summary>The element name that CSS selectors match.</summary>
+    [JsonPropertyName("tagName")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TagName { get; set; }
+
+    [JsonPropertyName("className")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ClassName { get; set; }
+
+    [JsonPropertyName("id")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Id { get; set; }
+
+    /// <summary>The attributes that CSS selectors match.</summary>
+    [JsonPropertyName("attributes")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? Attributes { get; set; }
+
+    /// <summary>The text direction, <c>ltr</c> or <c>rtl</c>.</summary>
+    [JsonPropertyName("dir")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Dir { get; set; }
+
+    /// <summary>The BCP 47 language of the text, such as <c>ja</c>.</summary>
+    [JsonPropertyName("lang")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Lang { get; set; }
+}
+
+public class ContainerNode : NodeKind
+{
+    [JsonPropertyName("children")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<NodeKind>? Children { get; set; }
 }
 
 public class ImageNode : NodeKind
 {
-    [JsonPropertyName("preset")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public Style? Preset { get; set; }
-
-    [JsonPropertyName("style")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public Style? Style { get; set; }
-
     [JsonPropertyName("src")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string Src { get; set; } = string.Empty;
@@ -50,31 +70,13 @@ public class ImageNode : NodeKind
     [JsonPropertyName("height")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public float? Height { get; set; }
-
-    [JsonPropertyName("tw")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public TailwindValues? Tw { get; set; }
-
 }
 
 public class TextNode : NodeKind
 {
-    [JsonPropertyName("preset")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public Style? Preset { get; set; }
-
-    [JsonPropertyName("style")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public Style? Style { get; set; }
-
     [JsonPropertyName("text")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string Text { get; set; } = string.Empty;
-
-    [JsonPropertyName("tw")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public TailwindValues? Tw { get; set; }
-
 }
 
 /// <summary>

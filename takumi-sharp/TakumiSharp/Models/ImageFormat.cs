@@ -1,5 +1,3 @@
-using TakumiSharp.Bindings;
-
 namespace TakumiSharp.Models;
 
 public enum ImageFormat
@@ -11,14 +9,27 @@ public enum ImageFormat
   Ico = 9
 }
 
+public enum AnimationFormat
+{
+  WebP,
+  Apng,
+  Gif
+}
+
 internal static class ImageFormatExtensions
 {
-  internal static Bindings.ImageFormat ToInternalImageFormat(this ImageFormat format) => format switch
+  internal static string ToOutput(this ImageFormat format) => format switch
   {
-    ImageFormat.Png => Bindings.ImageFormat.Png,
-    ImageFormat.Jpeg => Bindings.ImageFormat.Jpeg,
-    ImageFormat.WebP => Bindings.ImageFormat.WebP,
-    ImageFormat.Ico => Bindings.ImageFormat.Ico,
-    _ => Bindings.ImageFormat.Png
+    ImageFormat.Jpeg => "jpeg",
+    ImageFormat.WebP => "webp",
+    ImageFormat.Ico => "ico",
+    _ => "png"
+  };
+
+  internal static string ToOutput(this AnimationFormat format) => format switch
+  {
+    AnimationFormat.Apng => "apng",
+    AnimationFormat.Gif => "gif",
+    _ => "animatedWebp"
   };
 }

@@ -1,10 +1,26 @@
-using System.Text;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using TakumiSharp.Bindings;
+using TakumiSharp.Models;
 
 namespace TakumiSharp.Internal;
 
-internal class Renderer
+internal static class Renderer
 {
+  static readonly JsonSerializerOptions Json = new()
+  {
+    PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    // The native side has the lower limit of 64 nodes, and each node takes two levels here.
+    MaxDepth = 256,
+    Converters =
+    {
+      new JsonStringEnumConverter<ColorScheme>(JsonNamingPolicy.KebabCaseLower),
+      new JsonStringEnumConverter<Dithering>(JsonNamingPolicy.KebabCaseLower)
+    }
+  };
+
   /// <summary>
   /// Loads a font from a file path.
   /// </summary>
@@ -37,64 +53,45 @@ internal class Renderer
 
     if (!success)
     {
-      var errorPtr = (nint)NativeBindings.get_last_error();
-      var errorMsg = errorPtr != 0 ? System.Runtime.InteropServices.Marshal.PtrToStringUTF8(errorPtr) : "Unknown error";
-      throw new InvalidOperationException($"Failed to load font data: {errorMsg}");
+      throw new InvalidOperationException($"Failed to load font data: {LastError()}");
     }
   }
 
-  /// <summary>
-  /// Renders a node to a byte array in the specified image format.
-  /// </summary>
-  /// <param name="nodeJson">JSON string representing the node to render</param>
-  /// <param name="width">Viewport width in pixels, or null for auto</param>
-  /// <param name="height">Viewport height in pixels, or null for auto</param>
-  /// <param name="fontSize">Font size in pixels (default: 16)</param>
-  /// <param name="devicePixelRatio">Device pixel ratio (default: 1)</param>
-  /// <param name="format">Output image format (default: PNG)</param>
-  /// <param name="quality">JPEG and WebP quality from 0 to 100, or null for the format's default</param>
-  /// <param name="images">Encoded image bytes keyed by the src that references them</param>
-  /// <returns>The encoded image data</returns>
+  public static MeasuredNode Measure(NodeKind node, RenderOptions options)
+    => JsonSerializer.Deserialize<MeasuredNode>(Render("layout", [new AnimationScene(node, 0)], options), Json)!;
+
+  /// <param name="output">A variant of <c>Output</c> in takumi-native, in camel case</param>
   /// <exception cref="InvalidOperationException">Thrown when rendering fails</exception>
-  internal static unsafe byte[] Render(
-      string nodeJson,
-      int? width = null,
-      int? height = null,
-      float fontSize = 16f,
-      float devicePixelRatio = 1f,
-      ImageFormat format = ImageFormat.WebP,
-      int? quality = null,
-      IReadOnlyDictionary<string, byte[]>? images = null)
+  public static unsafe byte[] Render<TOptions>(string output, IReadOnlyList<AnimationScene> scenes, TOptions options)
+    where TOptions : DrawOptions
   {
-    var viewport = new Viewport
+    if (options.Quality is < 0 or > 100)
     {
-      width = width ?? -1,
-      height = height ?? -1,
-      font_size = fontSize,
-      device_pixel_ratio = devicePixelRatio,
-    };
+      throw new ArgumentOutOfRangeException("quality", options.Quality, "Quality must be between 0 and 100");
+    }
 
-    byte[] nodeBytes = Encoding.UTF8.GetBytes(nodeJson + '\0');
+    byte[] request = [.. JsonSerializer.SerializeToUtf8Bytes(new { output, scenes, options }, Json), 0];
 
-    byte* image;
+    byte* result;
     nuint length;
+    var images = options.Images;
     var resources = new ImageResource[images?.Count ?? 0];
     var pins = new List<System.Buffers.MemoryHandle>(resources.Length * 2);
     try
     {
       foreach (var (src, data) in images ?? new Dictionary<string, byte[]>())
       {
-        var srcPin = Encoding.UTF8.GetBytes(src + '\0').AsMemory().Pin();
+        var srcPin = System.Text.Encoding.UTF8.GetBytes(src + '\0').AsMemory().Pin();
         pins.Add(srcPin);
         var dataPin = data.AsMemory().Pin();
         pins.Add(dataPin);
         resources[pins.Count / 2 - 1] = new ImageResource { src = (byte*)srcPin.Pointer, data = (byte*)dataPin.Pointer, len = (nuint)data.Length };
       }
 
-      fixed (byte* nodePtr = nodeBytes)
+      fixed (byte* requestPtr = request)
       fixed (ImageResource* resourcesPtr = resources)
       {
-        image = NativeBindings.render_image(nodePtr, viewport, format, quality ?? -1, resourcesPtr, (nuint)resources.Length, &length);
+        result = NativeBindings.render(requestPtr, resourcesPtr, (nuint)resources.Length, &length);
       }
     }
     finally
@@ -102,70 +99,20 @@ internal class Renderer
       pins.ForEach(pin => pin.Dispose());
     }
 
-    if (image == null)
+    if (result == null)
     {
-      var errorPtr = (nint)NativeBindings.get_last_error();
-      var errorMsg = errorPtr != 0 ? System.Runtime.InteropServices.Marshal.PtrToStringUTF8(errorPtr) : "Unknown error";
-      throw new InvalidOperationException($"Failed to render node: {errorMsg}");
+      throw new InvalidOperationException($"Failed to render node: {LastError()}");
     }
 
     try
     {
-      return new ReadOnlySpan<byte>(image, checked((int)length)).ToArray();
+      return new ReadOnlySpan<byte>(result, checked((int)length)).ToArray();
     }
     finally
     {
-      NativeBindings.free_image(image, length);
+      NativeBindings.free_buffer(result, length);
     }
   }
 
-  /// <summary>
-  /// Renders a node and saves it to a file.
-  /// </summary>
-  /// <param name="nodeJson">JSON string representing the node to render</param>
-  /// <param name="outputPath">Path where the image will be saved</param>
-  /// <param name="width">Viewport width in pixels, or null for auto</param>
-  /// <param name="height">Viewport height in pixels, or null for auto</param>
-  /// <param name="fontSize">Font size in pixels (default: 16)</param>
-  /// <param name="devicePixelRatio">Device pixel ratio (default: 1)</param>
-  /// <param name="format">Output image format (default: PNG)</param>
-  /// <exception cref="InvalidOperationException">Thrown when rendering fails</exception>
-  internal static void RenderToFile(
-      string nodeJson,
-      string outputPath,
-      int? width = null,
-      int? height = null,
-      float fontSize = 16f,
-      float devicePixelRatio = 1f,
-      ImageFormat format = ImageFormat.WebP)
-  {
-    byte[] data = Render(nodeJson, width, height, fontSize, devicePixelRatio, format);
-    File.WriteAllBytes(outputPath, data);
-  }
-
-  /// <summary>
-  /// Renders a node asynchronously and saves it to a file.
-  /// </summary>
-  /// <param name="nodeJson">JSON string representing the node to render</param>
-  /// <param name="outputPath">Path where the image will be saved</param>
-  /// <param name="width">Viewport width in pixels, or null for auto</param>
-  /// <param name="height">Viewport height in pixels, or null for auto</param>
-  /// <param name="fontSize">Font size in pixels (default: 16)</param>
-  /// <param name="devicePixelRatio">Device pixel ratio (default: 1)</param>
-  /// <param name="format">Output image format (default: PNG)</param>
-  /// <param name="cancellationToken">Cancellation token</param>
-  /// <exception cref="InvalidOperationException">Thrown when rendering fails</exception>
-  internal static async Task RenderToFileAsync(
-      string nodeJson,
-      string outputPath,
-      int? width = null,
-      int? height = null,
-      float fontSize = 16f,
-      float devicePixelRatio = 1f,
-      ImageFormat format = ImageFormat.WebP,
-      CancellationToken cancellationToken = default)
-  {
-    byte[] data = Render(nodeJson, width, height, fontSize, devicePixelRatio, format);
-    await File.WriteAllBytesAsync(outputPath, data, cancellationToken);
-  }
+  static unsafe string LastError() => Marshal.PtrToStringUTF8((nint)NativeBindings.get_last_error()) ?? "Unknown error";
 }

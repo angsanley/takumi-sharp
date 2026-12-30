@@ -17,8 +17,6 @@ dotnet add package TakumiSharp.Native
 using TakumiSharp;
 using TakumiSharp.Models;
 
-Takumi.LoadFont("./font.ttf");
-
 var byteResult = Takumi.Render(
     node: new ContainerNode {
         Children = [
@@ -38,6 +36,14 @@ var byteResult = Takumi.Render(
 
 // save to file
 File.WriteAllBytes("output.png", byteResult);
+```
+
+## Fonts
+
+Latin text works without a font file, because Geist is built in. Load your own fonts for other languages and styles, once at startup:
+
+```csharp
+Takumi.LoadFont("./font.ttf");
 ```
 
 ## Available Nodes
@@ -74,6 +80,33 @@ new ContainerNode {
 }
 ```
 
+For selectors, media queries and keyframes, pass CSS through `RenderOptions`:
+
+```csharp
+Takumi.Render(
+    new TextNode { Text = "Hello", ClassName = "title" },
+    new RenderOptions {
+        Css = [".title { color: black } @media (prefers-color-scheme: dark) { .title { color: white } }"],
+        ColorScheme = ColorScheme.Dark
+    }
+);
+```
+
+`RenderOptions` also has `FontFamilies`, `Lang`, `GraphemeImages` for emoji, `TimeMs`, `Dithering`, `Lossless` and `DrawDebugBorder`.
+
+## SVG, layout and animation
+
+```csharp
+string svg = Takumi.RenderSvg(node, new RenderOptions { Width = 1200, Height = 630 });
+
+MeasuredNode layout = Takumi.Measure(node);
+
+byte[] gif = Takumi.RenderAnimation(
+    [new AnimationScene(first, DurationMs: 1000), new AnimationScene(second, DurationMs: 1000)],
+    new AnimationOptions { Width = 1200, Height = 630, Fps = 30, Format = AnimationFormat.Gif }
+);
+```
+
 ## Upgrading to 0.1.0
 
 0.1.0 moves from Takumi 0.66 to 2.24, which follows CSS defaults more closely. Update `TakumiSharp` and `TakumiSharp.Native` together, and check your layouts for these:
@@ -90,4 +123,4 @@ new ContainerNode {
 
 ## License
 
-MIT
+MIT. `TakumiSharp.Native` embeds the [Geist](https://github.com/vercel/geist-font) font, under the [SIL Open Font License 1.1](takumi-native/assets/Geist-OFL.txt).

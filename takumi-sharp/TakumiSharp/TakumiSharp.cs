@@ -1,12 +1,12 @@
-using System.Text.Json;
+using TakumiSharp.Internal;
 using TakumiSharp.Models;
 
 namespace TakumiSharp;
 
 public static class Takumi
 {
-  public static void LoadFont(string fontPath) => Internal.Renderer.LoadFont(fontPath);
-  public static void LoadFont(ReadOnlySpan<byte> fontData) => Internal.Renderer.LoadFont(fontData);
+  public static void LoadFont(string fontPath) => Renderer.LoadFont(fontPath);
+  public static void LoadFont(ReadOnlySpan<byte> fontData) => Renderer.LoadFont(fontData);
 
   /// <summary>
   /// Renders a node tree to an encoded image.
@@ -22,23 +22,39 @@ public static class Takumi
     ImageFormat format = ImageFormat.WebP,
     int? quality = null,
     IReadOnlyDictionary<string, byte[]>? images = null)
-  {
-    if (quality is < 0 or > 100)
+    => Render(node, new RenderOptions
     {
-      throw new ArgumentOutOfRangeException(nameof(quality), quality, "Quality must be between 0 and 100");
-    }
+      Width = width,
+      Height = height,
+      FontSize = fontSize,
+      DevicePixelRatio = devicePixelRatio,
+      Format = format,
+      Quality = quality,
+      Images = images
+    });
 
-    string nodeJson = JsonSerializer.Serialize(node);
-    return Internal.Renderer.Render(
-      nodeJson,
-      width: width,
-      height: height,
-      fontSize: fontSize,
-      devicePixelRatio: devicePixelRatio,
-      format: format.ToInternalImageFormat(),
-      quality: quality,
-      images: images
-    );
-  }
+  /// <summary>
+  /// Renders a node tree to an encoded image.
+  /// </summary>
+  public static byte[] Render(NodeKind node, RenderOptions options)
+    => Renderer.Render(options.Format.ToOutput(), [new AnimationScene(node, 0)], options);
 
+  /// <summary>
+  /// Renders a node tree to an SVG document. Ignores the options that only apply to pixels:
+  /// format, quality, device pixel ratio, dithering and debug borders.
+  /// </summary>
+  public static string RenderSvg(NodeKind node, RenderOptions? options = null)
+    => System.Text.Encoding.UTF8.GetString(Renderer.Render("svg", [new AnimationScene(node, 0)], options ?? new RenderOptions()));
+
+  /// <summary>
+  /// Lays out a node tree without drawing it.
+  /// </summary>
+  public static MeasuredNode Measure(NodeKind node, RenderOptions? options = null)
+    => Renderer.Measure(node, options ?? new RenderOptions());
+
+  /// <summary>
+  /// Renders scenes one after the other to an animated image.
+  /// </summary>
+  public static byte[] RenderAnimation(IReadOnlyList<AnimationScene> scenes, AnimationOptions options)
+    => Renderer.Render(options.Format.ToOutput(), scenes, options);
 }

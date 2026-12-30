@@ -41,54 +41,29 @@ namespace TakumiSharp.Bindings
         internal static extern byte* get_last_error();
 
         /// <summary>
-        ///  Renders a node to an encoded image. Returns null on failure, see `get_last_error`.
+        ///  Renders a JSON request. Returns null on failure, see `get_last_error`.
         ///
         ///  # Safety
         ///
-        ///  - `node_str` must be a valid null-terminated C string pointer.
-        ///  - `quality` is 0 to 100 for JPEG and lossy WebP, or -1 for the format's default.
+        ///  - `request` must be a valid null-terminated C string pointer.
         ///  - `images` must point to `images_len` valid entries, it may be null when `images_len` is 0.
         ///  - `out_len` must be a valid pointer, it receives the length of the returned buffer.
-        ///  - The returned buffer must be released with `free_image`.
+        ///  - The returned buffer must be released with `free_buffer`.
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "render_image", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern byte* render_image(byte* node_str, Viewport viewport, ImageFormat format, int quality, ImageResource* images, nuint images_len, nuint* out_len);
+        [DllImport(__DllName, EntryPoint = "render", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern byte* render(byte* request, ImageResource* images, nuint images_len, nuint* out_len);
 
         /// <summary>
-        ///  Releases a buffer returned by `render_image`.
+        ///  Releases a buffer returned by `render`.
         ///
         ///  # Safety
         ///
-        ///  - `data` and `len` must come from a single `render_image` call, and be freed only once.
+        ///  - `data` and `len` must come from a single `render` call, and be freed only once.
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "free_image", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern void free_image(byte* data, nuint len);
+        [DllImport(__DllName, EntryPoint = "free_buffer", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void free_buffer(byte* data, nuint len);
 
 
-    }
-
-    /// <summary>
-    ///  The viewport for the image renderer.
-    /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal unsafe partial struct Viewport
-    {
-        /// <summary>
-        ///  The width of the viewport in pixels, or -1 for none/auto.
-        /// </summary>
-        public int width;
-        /// <summary>
-        ///  The height of the viewport in pixels, or -1 for none/auto.
-        /// </summary>
-        public int height;
-        /// <summary>
-        ///  The font size in pixels, used for em and rem units.
-        /// </summary>
-        public float font_size;
-        /// <summary>
-        ///  The device pixel ratio
-        /// </summary>
-        public float device_pixel_ratio;
     }
 
     /// <summary>
@@ -111,26 +86,6 @@ namespace TakumiSharp.Bindings
         public nuint len;
     }
 
-
-    internal enum ImageFormat : byte
-    {
-        /// <summary>
-        ///  An Image in PNG Format
-        /// </summary>
-        Png,
-        /// <summary>
-        ///  An Image in JPEG Format
-        /// </summary>
-        Jpeg,
-        /// <summary>
-        ///  An Image in lossless WEBP Format
-        /// </summary>
-        WebP,
-        /// <summary>
-        ///  An Image in ICO Format, at most 256 pixels on a side
-        /// </summary>
-        Ico,
-    }
 
 
 }
