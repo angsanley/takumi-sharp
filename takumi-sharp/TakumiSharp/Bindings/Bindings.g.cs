@@ -19,89 +19,69 @@ namespace TakumiSharp.Bindings
 
 
         /// <summary>
-        ///  Registers a font for every later render. Returns its families as JSON, or null on failure, see `get_last_error`.
+        ///  Runs one JSON request.
         ///
         ///  # Safety
         ///
-        ///  - `data` must point to `len` bytes, it may be null when `len` is 0.
-        ///  - `options` must be a valid null-terminated C string pointer.
-        ///  - `out_len` must be a valid pointer, it receives the length of the returned buffer.
-        ///  - The returned buffer must be released with `free_buffer`.
+        ///  - `request`, and the `blobs_len` blobs at `blobs`, must be valid for the duration of this call.
+        ///  - The `objects_len` pointers at `objects` must come from `call`, and not be freed before it returns.
+        ///  - `blobs` and `objects` may be null when their length is 0.
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "load_font", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern byte* load_font(byte* data, nuint len, byte* options, nuint* out_len);
+        [DllImport(__DllName, EntryPoint = "call", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern CallResult call(Blob request, Blob* blobs, nuint blobs_len, void** objects, nuint objects_len);
 
         /// <summary>
-        ///  Removes every face of a font family. Returns whether it had any.
+        ///  Releases the bytes of a `CallResult`.
         ///
         ///  # Safety
         ///
-        ///  - `family` must be a valid null-terminated C string pointer.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "unregister_font", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        [return: MarshalAs(UnmanagedType.U1)]
-        internal static extern bool unregister_font(byte* family);
-
-        /// <summary>
-        ///  Removes every loaded font, which leaves the embedded one.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "clear_fonts", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern void clear_fonts();
-
-        /// <summary>
-        ///  Returns the last error that occurred on the calling thread, or null.
-        ///
-        ///  # Safety
-        ///
-        ///  - The returned pointer is valid until the next failed call on the same thread.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "get_last_error", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern byte* get_last_error();
-
-        /// <summary>
-        ///  Renders a JSON request. Returns null on failure, see `get_last_error`.
-        ///
-        ///  # Safety
-        ///
-        ///  - `request` must be a valid null-terminated C string pointer.
-        ///  - `images` must point to `images_len` valid entries, it may be null when `images_len` is 0.
-        ///  - `out_len` must be a valid pointer, it receives the length of the returned buffer.
-        ///  - The returned buffer must be released with `free_buffer`.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "render", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern byte* render(byte* request, ImageResource* images, nuint images_len, nuint* out_len);
-
-        /// <summary>
-        ///  Releases a buffer returned by `render` or `load_font`.
-        ///
-        ///  # Safety
-        ///
-        ///  - `data` and `len` must come from a single call, and be freed only once.
+        ///  - `data` and `len` must come from one `CallResult`, and be freed only once.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "free_buffer", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern void free_buffer(byte* data, nuint len);
+
+        /// <summary>
+        ///  Releases the object of a `CallResult`.
+        ///
+        ///  # Safety
+        ///
+        ///  - `object` must come from a `CallResult`, and be freed only once.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "free_object", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void free_object(void* @object);
 
 
     }
 
     /// <summary>
-    ///  Encoded image bytes that nodes reference by `src`.
+    ///  Borrowed bytes. `data` may be null when `len` is 0.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
-    internal unsafe partial struct ImageResource
+    internal unsafe partial struct Blob
+    {
+        public byte* data;
+        public nuint len;
+    }
+
+    /// <summary>
+    ///  The result of `call`.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct CallResult
     {
         /// <summary>
-        ///  The `src` to match, as a null-terminated C string.
-        /// </summary>
-        public byte* src;
-        /// <summary>
-        ///  The encoded image bytes.
+        ///  The error message in UTF-8 when `is_error` is 1, else the bytes the request returns. Release it with `free_buffer`.
         /// </summary>
         public byte* data;
-        /// <summary>
-        ///  The length of `data` in bytes.
-        /// </summary>
         public nuint len;
+        /// <summary>
+        ///  The object the request made, or null. Release it with `free_object`.
+        /// </summary>
+        public void* @object;
+        /// <summary>
+        ///  1 or 0, because .NET cannot return a struct that holds a bool.
+        /// </summary>
+        public byte is_error;
     }
 
 
