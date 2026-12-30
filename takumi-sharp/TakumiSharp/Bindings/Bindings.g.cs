@@ -31,11 +31,11 @@ namespace TakumiSharp.Bindings
         internal static extern bool global_font_context_load_and_store(byte* data, nuint len);
 
         /// <summary>
-        ///  Returns the last error that occurred in the global context.
+        ///  Returns the last error that occurred on the calling thread, or null.
         ///
         ///  # Safety
         ///
-        ///  - The returned pointer must not be used after the global context is dropped.
+        ///  - The returned pointer is valid until the next failed call on the same thread.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "get_last_error", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern byte* get_last_error();

@@ -1,15 +1,24 @@
-use std::{collections::HashMap, ffi::CStr, sync::LazyLock};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    ffi::{CStr, CString},
+    sync::{LazyLock, RwLock},
+};
 
 use takumi::prelude::{
     Cache, FontResource, Fonts, ImageCacheMode, Node, OutputFormat, Quality, RenderOptions,
 };
 
-static mut GLOBAL_FONTS: LazyLock<Fonts> = LazyLock::new(Fonts::default);
-static mut GLOBAL_LAST_ERROR: Option<std::ffi::CString> = None;
+static GLOBAL_FONTS: LazyLock<RwLock<Fonts>> = LazyLock::new(Default::default);
 
-unsafe fn set_last_error(err: impl std::fmt::Display) {
-    let s = err.to_string();
-    GLOBAL_LAST_ERROR = Some(std::ffi::CString::new(s).unwrap_or_else(|_| std::ffi::CString::new("Error creating error string").unwrap()));
+thread_local! {
+    // Per thread, so concurrent failures cannot free or replace each other's message.
+    static LAST_ERROR: RefCell<Option<CString>> = const { RefCell::new(None) };
+}
+
+fn set_last_error(err: impl std::fmt::Display) {
+    let message = CString::new(err.to_string().replace('\0', "")).unwrap();
+    LAST_ERROR.set(Some(message));
 }
 
 /// The viewport for the image renderer.
@@ -108,11 +117,13 @@ unsafe fn render_encoded(
         sources.insert(src.into(), source);
     }
 
+    // A cheap snapshot, so a font can load while this renders.
+    let fonts = GLOBAL_FONTS.read().unwrap().clone();
     let image = takumi::render(
         RenderOptions::builder()
             .viewport(viewport.into())
             .node(node)
-            .fonts(&*std::ptr::addr_of!(GLOBAL_FONTS))
+            .fonts(&fonts)
             .images(sources)
             .build(),
     )?;
@@ -131,26 +142,23 @@ unsafe fn render_encoded(
 #[no_mangle]
 pub unsafe extern "C" fn global_font_context_load_and_store(data: *const u8, len: usize) -> bool {
     let data_arr = unsafe { std::slice::from_raw_parts(data, len) };
-    match unsafe { &mut *std::ptr::addr_of_mut!(GLOBAL_FONTS) }.register(FontResource::new(data_arr)) {
+    match GLOBAL_FONTS.write().unwrap().register(FontResource::new(data_arr)) {
         // takumi accepts a truncated font but finds no faces in it.
-        Ok(families) if families.is_empty() => unsafe { set_last_error("The font has no usable faces") },
+        Ok(families) if families.is_empty() => set_last_error("The font has no usable faces"),
         Ok(_) => return true,
-        Err(e) => unsafe { set_last_error(e) },
+        Err(e) => set_last_error(e),
     }
     false
 }
 
-/// Returns the last error that occurred in the global context.
+/// Returns the last error that occurred on the calling thread, or null.
 ///
 /// # Safety
 ///
-/// - The returned pointer must not be used after the global context is dropped.
+/// - The returned pointer is valid until the next failed call on the same thread.
 #[no_mangle]
 pub unsafe extern "C" fn get_last_error() -> *const std::ffi::c_char {
-    match unsafe { &*std::ptr::addr_of!(GLOBAL_LAST_ERROR) } {
-        Some(s) => s.as_ptr(),
-        None => std::ptr::null(),
-    }
+    LAST_ERROR.with_borrow(|error| error.as_ref().map_or(std::ptr::null(), |message| message.as_ptr()))
 }
 
 /// Renders a node to an encoded image. Returns null on failure, see `get_last_error`.
@@ -186,7 +194,7 @@ pub unsafe extern "C" fn render_image(
             Box::into_raw(bytes).cast()
         }
         Err(e) => {
-            unsafe { set_last_error(e) };
+            set_last_error(e);
             std::ptr::null_mut()
         }
     }

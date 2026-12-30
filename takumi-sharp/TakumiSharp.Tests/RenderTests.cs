@@ -160,4 +160,23 @@ public class RenderTests
         Assert.Equal(16, serial.Select(Convert.ToBase64String).Distinct().Count());
         Assert.All(concurrent, (png, i) => Assert.Equal(serial[i % 16], png));
     }
+
+    [Fact]
+    public void Concurrent_failures_keep_their_own_message()
+        => Parallel.For(0, 5000, i =>
+        {
+            var error = Assert.Throws<InvalidOperationException>(() => Png(Image("a"), images: new() { [$"broken-{i}"] = [1, 2, 3] }));
+            Assert.Contains($"'broken-{i}'", error.Message);
+        });
+
+    [Fact]
+    public void Fonts_can_load_during_renders()
+    {
+        var font = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "font.ttf"));
+        Parallel.For(0, 400, i =>
+        {
+            if (i % 4 == 0) Takumi.LoadFont(font);
+            else Png(new TextNode { Text = $"Hello {i}" });
+        });
+    }
 }
