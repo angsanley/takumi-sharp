@@ -48,7 +48,7 @@ jobs:
             rust-target: aarch64-unknown-linux-gnu
             lib-name: libtakumi.so
           - rid: osx-x64
-            os: macos-15-intel
+            os: macos-15
             rust-target: x86_64-apple-darwin
             lib-name: libtakumi.dylib
           - rid: osx-arm64
@@ -60,6 +60,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust-target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.rid }}
       - run: cargo build --locked --release --target ${{ matrix.rust-target }}
       - name: Stage library
         shell: bash
