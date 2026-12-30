@@ -18,3 +18,12 @@ updates:
     groups:
       actions:
         patterns: ['*']
+  - package-ecosystem: nuget
+    directory: /takumi-sharp
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      nuget:
+        patterns: ['*']

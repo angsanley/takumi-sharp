@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <None Include="../../font.ttf" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+  <!-- CI sets TakumiSharpVersion to test the packed packages instead of the projects. -->
+  <ItemGroup>
+    <ProjectReference Include="../TakumiSharp/TakumiSharp.csproj" Condition="'$(TakumiSharpVersion)' == ''" />
+    <PackageReference Include="TakumiSharp" Version="[$(TakumiSharpVersion)]" Condition="'$(TakumiSharpVersion)' != ''" />
+  </ItemGroup>
+</Project>
