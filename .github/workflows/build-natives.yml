@@ -58,10 +58,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set HOME for Windows
-        if: runner.os == 'Windows'
-        run: echo "HOME=$env:USERPROFILE" >> $env:GITHUB_ENV
-
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:

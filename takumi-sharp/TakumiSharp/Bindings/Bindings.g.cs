@@ -31,16 +31,6 @@ namespace TakumiSharp.Bindings
         internal static extern bool global_font_context_load_and_store(byte* data, nuint len);
 
         /// <summary>
-        ///  Calculates the required buffer size for rendering a node to an image.
-        ///
-        ///  # Safety
-        ///
-        ///  - `node_str` must be a valid null-terminated C string pointer.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "render_calculate_buffer_size_with_format", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern ulong render_calculate_buffer_size_with_format(byte* node_str, Viewport viewport, ImageFormat format);
-
-        /// <summary>
         ///  Returns the last error that occurred in the global context.
         ///
         ///  # Safety
@@ -51,17 +41,28 @@ namespace TakumiSharp.Bindings
         internal static extern byte* get_last_error();
 
         /// <summary>
-        ///  Renders a node to an image and writes it to a buffer.
+        ///  Renders a node to an encoded image. Returns null on failure, see `get_last_error`.
         ///
         ///  # Safety
         ///
         ///  - `node_str` must be a valid null-terminated C string pointer.
-        ///  - `out_buffer` must be a valid pointer to a buffer of at least `buffer_len` bytes.
-        ///  - The buffer must remain valid for the duration of this call.
+        ///  - `quality` is 0 to 100 for JPEG and lossy WebP, or -1 for the format's default.
+        ///  - `images` must point to `images_len` valid entries, it may be null when `images_len` is 0.
+        ///  - `out_len` must be a valid pointer, it receives the length of the returned buffer.
+        ///  - The returned buffer must be released with `free_image`.
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "render_to_buffer_with_format", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        [return: MarshalAs(UnmanagedType.U1)]
-        internal static extern bool render_to_buffer_with_format(byte* node_str, Viewport viewport, ImageFormat format, byte* out_buffer, ulong buffer_len);
+        [DllImport(__DllName, EntryPoint = "render_image", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern byte* render_image(byte* node_str, Viewport viewport, ImageFormat format, int quality, ImageResource* images, nuint images_len, nuint* out_len);
+
+        /// <summary>
+        ///  Releases a buffer returned by `render_image`.
+        ///
+        ///  # Safety
+        ///
+        ///  - `data` and `len` must come from a single `render_image` call, and be freed only once.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "free_image", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void free_image(byte* data, nuint len);
 
 
     }
@@ -90,6 +91,26 @@ namespace TakumiSharp.Bindings
         public float device_pixel_ratio;
     }
 
+    /// <summary>
+    ///  Encoded image bytes that nodes reference by `src`.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct ImageResource
+    {
+        /// <summary>
+        ///  The `src` to match, as a null-terminated C string.
+        /// </summary>
+        public byte* src;
+        /// <summary>
+        ///  The encoded image bytes.
+        /// </summary>
+        public byte* data;
+        /// <summary>
+        ///  The length of `data` in bytes.
+        /// </summary>
+        public nuint len;
+    }
+
 
     internal enum ImageFormat : byte
     {
@@ -102,57 +123,13 @@ namespace TakumiSharp.Bindings
         /// </summary>
         Jpeg,
         /// <summary>
-        ///  An Image in GIF Format
-        /// </summary>
-        Gif,
-        /// <summary>
-        ///  An Image in WEBP Format
+        ///  An Image in lossless WEBP Format
         /// </summary>
         WebP,
         /// <summary>
-        ///  An Image in general PNM Format
-        /// </summary>
-        Pnm,
-        /// <summary>
-        ///  An Image in TIFF Format
-        /// </summary>
-        Tiff,
-        /// <summary>
-        ///  An Image in TGA Format
-        /// </summary>
-        Tga,
-        /// <summary>
-        ///  An Image in DDS Format
-        /// </summary>
-        Dds,
-        /// <summary>
-        ///  An Image in BMP Format
-        /// </summary>
-        Bmp,
-        /// <summary>
-        ///  An Image in ICO Format
+        ///  An Image in ICO Format, at most 256 pixels on a side
         /// </summary>
         Ico,
-        /// <summary>
-        ///  An Image in Radiance HDR Format
-        /// </summary>
-        Hdr,
-        /// <summary>
-        ///  An Image in OpenEXR Format
-        /// </summary>
-        OpenExr,
-        /// <summary>
-        ///  An Image in farbfeld Format
-        /// </summary>
-        Farbfeld,
-        /// <summary>
-        ///  An Image in AVIF Format
-        /// </summary>
-        Avif,
-        /// <summary>
-        ///  An Image in QOI Format
-        /// </summary>
-        Qoi,
     }
 
 
